@@ -1255,3 +1255,95 @@ body.lj-active.lj-original-view #top-settings-holder .lj-original-panel input{ac
 @media(max-height:420px){
   #lj-portal .lj-whole-book .lj-modal-header,#lj-portal .lj-whole-book .lj-wh-footer{padding:4px 10px}
 }
+
+/* Home search and local onboarding, scoped to the active theme. */
+#lj-root .lj-find-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center}
+#lj-root .lj-find-header h1{margin:0}
+#lj-root .lj-find-box{position:relative;width:100%;max-width:520px;justify-self:end;min-width:0}
+#lj-root .lj-find-box .lj-search{width:100%;height:44px;min-height:44px;padding:0 48px 0 17px;border-radius:24px;font-size:15px}
+#lj-root .lj-find-box button{position:absolute;right:1px;top:0;height:44px;width:44px;display:grid;place-items:center;color:#c5b0ff}
+#lj-root .lj-find-tools,:is(#lj-root,#lj-portal) .lj-assist-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#lj-root .lj-find-tools button,:is(#lj-root,#lj-portal) .lj-assist-links button.lj-soft{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;min-height:41px;line-height:1.3;border-radius:15px;color:#e0d7fa;background:#ac93ff10;border:1px solid #b79cff2b;font-size:14px}
+#lj-root .lj-find-header svg{width:18px;height:18px;flex-shrink:0;color:#bdabfd}
+#lj-root .lj-find-header button:hover,:is(#lj-portal,#lj-root) .lj-assist-links button.lj-soft:hover{background:#b29aff21}
+#lj-root .lj-finder[hidden],#lj-root .lj-single-banner[hidden]{display:none!important}
+#lj-root .lj-finder{border:1px solid var(--lj-line);background:#1f1f24;border-radius:21px;margin:0 0 20px;padding:12px 18px 17px;line-height:1.5}
+#lj-root .lj-find-heading,#lj-portal .lj-guide-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}
+#lj-root .lj-find-heading button{padding:5px 3px 5px 10px;display:flex;align-items:center;gap:4px;color:#bcbac9;font-size:13px;min-height:36px}
+#lj-root .lj-find-heading svg{width:15px;height:15px}
+#lj-root .lj-find-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:9px;margin:4px 0}
+#lj-root .lj-find-hit,#lj-portal .lj-guide-step,#lj-portal .lj-assist-pick{display:flex;gap:12px;align-items:center;text-align:left;width:100%;padding:14px 15px;line-height:1.5;background:#ffffff06;border:1px solid var(--lj-line);border-radius:14px;margin:0;overflow-wrap:anywhere}
+#lj-root .lj-find-hit span,#lj-portal .lj-guide-step span,#lj-portal .lj-assist-pick span{min-width:0;flex:1}
+#lj-root .lj-find-hit strong,#lj-portal .lj-guide-step strong{font-size:15px;color:#f7f5ff}
+#lj-root .lj-find-hit small,#lj-portal .lj-guide-step small{display:block;color:#b7b6c1;font-size:13px;margin-top:3px}
+#lj-root .lj-find-hit svg,#lj-portal .lj-assist-pick svg{transform:rotate(180deg);width:17px;height:17px;color:#b6a0fd}
+#lj-root .lj-find-hit:hover,#lj-portal .lj-guide-step:hover,#lj-portal .lj-assist-pick:hover{background:#a689ff10;border-color:#b5a0ff4f}
+#lj-root .lj-find-target{outline:2px solid #b89aff;outline-offset:3px;border-radius:12px;scroll-margin-block:96px}
+#lj-portal .lj-assist{font-size:15px;line-height:1.6;overflow-wrap:anywhere;min-width:0;text-align:left}
+#lj-portal .lj-assist>input[type=search]{width:100%;height:45px;margin:4px 0 10px;font-size:16px}
+#lj-portal .lj-assist>textarea{min-height:118px;font-size:16px}
+#lj-portal .lj-assist>p,#lj-portal .lj-assist-errors p,#lj-portal .lj-diagnosis p,:is(#lj-portal,#lj-root) .lj-help-note p{font-size:14px;color:#c8c6d3;margin:0 0 12px;line-height:1.7;white-space:pre-wrap}
+#lj-portal .lj-guide-status span,:is(#lj-portal,#lj-root) .lj-assist-title{font-size:13px;color:#b8a4fb}
+#lj-portal .lj-assist progress{display:block;width:100%;height:6px;accent-color:#a48af7;margin:12px 0 20px;border:0;border-radius:4px;overflow:hidden}
+#lj-portal .lj-assist progress::-webkit-progress-bar{background:#39363e}
+#lj-portal .lj-assist progress::-webkit-progress-value{background:#a98dff}
+#lj-portal .lj-guide-step{margin-bottom:9px}
+#lj-portal .lj-guide-step i{color:#c7b4ff;background:#a787ff1f;display:grid;place-items:center;font-style:normal;border-radius:50%;width:30px;height:30px;flex-shrink:0}
+#lj-portal .lj-guide-step b{color:#c7b4ff;font-size:13px;white-space:nowrap;font-weight:500}
+#lj-portal .lj-guide-start{margin:10px 0 0;width:100%;min-height:45px;overflow-wrap:anywhere}
+#lj-portal .lj-guide-start:disabled{background:#35343c;opacity:1;color:#bcbac9;cursor:default}
+:is(#lj-portal,#lj-root) .lj-assist-links{margin-top:14px}
+#lj-portal .lj-assist-picks{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:min(46vh,470px);overflow-y:auto;overscroll-behavior:contain;margin:4px 0 13px}
+#lj-portal .lj-assist-pick{padding:8px 12px}
+#lj-portal .lj-assist-pick img{width:42px;height:42px;border-radius:11px;object-fit:cover}
+:is(#lj-root,#lj-portal) .lj-assist-title{margin:16px 0 6px}
+:is(#lj-root,#lj-portal) .lj-help-note,#lj-portal .lj-error-item{font-size:14px;border-top:1px solid var(--lj-line);padding:3px 0;overflow-wrap:anywhere}
+:is(#lj-root,#lj-portal) .lj-help-note summary{cursor:pointer;min-height:40px;padding:9px 0;line-height:1.5}
+:is(#lj-root,#lj-portal) .lj-help-note a,#lj-portal .lj-error-item button[data-copy]{color:#c9b8fc;display:inline-block;padding:6px 0 10px}
+#lj-portal .lj-error-item button[data-error]{text-align:left;display:block;padding:10px 0}
+#lj-portal .lj-help-answer:not(:empty),#lj-portal .lj-diagnosis:not(:empty){padding:14px;background:#ffffff05;border-radius:14px;white-space:pre-wrap;margin-top:14px}
+#lj-portal .lj-help-answer button{display:block;margin-top:10px}
+@media(max-width:840px){
+  #lj-root .lj-find-header{grid-template-columns:auto 1fr;gap:12px;margin-bottom:15px}
+  #lj-root .lj-find-tools{justify-content:end}
+  #lj-root .lj-find-box{grid-row:2;grid-column:1 / -1;max-width:none}
+  #lj-root .lj-find-box .lj-search{font-size:16px}
+  #lj-root .lj-finder{padding:8px 12px 14px;border-radius:16px}
+  #lj-root .lj-find-hit,#lj-portal .lj-guide-step{padding:10px 12px;gap:9px}
+  #lj-root .lj-find-tools button,:is(#lj-root,#lj-portal) .lj-assist-links button.lj-soft{padding:8px 10px;font-size:13px}
+}
+@media(max-width:380px){
+  #lj-root .lj-find-tools button{padding:8px;gap:5px}
+  #lj-portal .lj-guide-step{padding:10px 8px;gap:7px}
+  #lj-portal .lj-guide-step i{width:23px;height:23px;font-size:13px}
+}
+#lj-root .lj-finder[data-hits=true] ~ #lj-character-grid>.lj-empty{display:none}
+
+/* Smart import lives entirely inside the theme's modal. */
+:is(#lj-portal,#lj-root) .lj-import{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;color:#f4f4f6;text-align:left;overflow-wrap:anywhere}
+:is(#lj-portal,#lj-root) .lj-import [hidden],:is(#lj-portal,#lj-root) .lj-import :is(.lj-import-list,.lj-import-live):empty{display:none!important}
+:is(#lj-portal,#lj-root) .lj-import-drop{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px 18px;padding:24px 16px;border:1px dashed #977bde88;border-radius:16px;background:#9174ff0c;color:#cfbfec;text-align:center}
+:is(#lj-portal,#lj-root) .lj-import-drop[data-over]{background:#9174ff26;border-color:#ccb5ff}
+:is(#lj-portal,#lj-root) .lj-import button{min-height:42px;white-space:normal;line-height:1.4;padding:9px 15px;border-radius:13px;font-size:14px}
+:is(#lj-portal,#lj-root) .lj-import button:disabled{cursor:wait;opacity:.6}
+:is(#lj-portal,#lj-root) .lj-import button:hover:not(:disabled){filter:brightness(1.14)}
+:is(#lj-portal,#lj-root) .lj-import-note,:is(#lj-portal,#lj-root) .lj-import-drop span{font-size:13px;line-height:1.65;color:#b8b5c4;margin:0}
+:is(#lj-portal,#lj-root) .lj-import-live{font-size:13px;color:#cbb7ff}
+:is(#lj-portal,#lj-root) .lj-import-list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+:is(#lj-portal,#lj-root) .lj-import-card{min-width:0;padding:16px 18px;background:#ffffff05;border:1px solid #ffffff16;border-radius:16px}
+:is(#lj-portal,#lj-root) .lj-import-card small{color:#c4aaff;font-size:12px}
+:is(#lj-portal,#lj-root) .lj-import-card h3{margin:3px 0;font-size:17px;line-height:1.45}
+:is(#lj-portal,#lj-root) .lj-import-card fieldset{margin:12px 0 0;padding:0;border:0;min-inline-size:0;width:100%}
+:is(#lj-portal,#lj-root) .lj-import-card label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:10px;font-weight:500}
+:is(#lj-portal,#lj-root) .lj-import-card select{width:100%;min-height:42px;padding:8px 11px;background:#202024;color:#f3f1fa;text-overflow:ellipsis}
+:is(#lj-portal,#lj-root) .lj-import-card select:focus-visible{outline:2px solid #b59dff}
+:is(#lj-portal,#lj-root) .lj-import-card .lj-import-match{color:#d3cede;line-height:1.65;margin:10px 0}
+:is(#lj-portal,#lj-root) .lj-import-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+:is(#lj-portal,#lj-root) .lj-import-done strong{color:#d4c8ff}
+:is(#lj-portal,#lj-root) .lj-import-error p{color:#ffc0b0}
+@media(max-width:600px){
+  :is(#lj-portal,#lj-root) .lj-import-card{padding:13px}
+  :is(#lj-portal,#lj-root) .lj-import-drop{flex-direction:column;padding:18px 12px;gap:9px}
+  :is(#lj-portal,#lj-root) .lj-import-actions button{flex:1 0 auto;min-height:44px;max-width:100%;padding-inline:12px}
+  :is(#lj-portal,#lj-root) .lj-import-card select{font-size:16px}
+}

@@ -28,7 +28,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-    const VERSION = '0.4.33';
+    const VERSION = '0.4.34';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -1081,6 +1081,7 @@ export function releaseThemeSettings() {
     const selection=active&&['text','search','textarea'].includes(active.type)?[active.selectionStart,active.selectionEnd]:null;
     const main=box.closest('.lj-main'), top=main?.scrollTop;
     box.innerHTML=workspaceBody();
+    restoreSearchMarker();
     for(const node of box.querySelectorAll('details[data-group]'))if(open.has(node.dataset.group))node.open=true;
     if(id){const field=box.querySelector('[data-source="'+id+'"]');field?.focus({preventScroll:true});if(selection&&field?.setSelectionRange)field.setSelectionRange(...selection);}
     if(active?.hasAttribute('data-global-book')){
@@ -4826,7 +4827,15 @@ export function releaseThemeSettings() {
     return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`<article class="lj-character-card" data-action="${route==='creator'?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${route==='creator'?'管理':'进入'} ${escapeHtml(c.name)}"><img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy"><div class="lj-card-gradient"></div><span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span><div class="lj-card-content"><h3>${escapeHtml(c.name)}</h3><div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div><div class="lj-card-stats"><span data-round-avatar="${escapeHtml(c.avatar)}">${roundLabel(c)}</span></div></div></article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
   }
   function homePage(creator=false) {
-    return title(creator?'我的角色':'首页',creator?'<button class="lj-soft" data-action="stock-roles">批量管理</button><button class="lj-primary" data-action="create-char">新建角色</button><button class="lj-soft" data-action="import-char">导入角色卡</button>':searchBox()) + (creator?'':homeBanner()) + (creator?`<div class="lj-row" style="margin-bottom:20px">${searchBox()}</div>`:'')+cards();
+    if(!creator)return `<header class="lj-page-header lj-find-header">
+      <h1>首页</h1>
+      <div class="lj-find-box" role="search">${searchBox('搜索角色、设置，或提个问题')}<button type="button" class="lj-iconbutton" data-action="assistant-search" aria-label="搜索酒馆">${icon('search')}</button></div>
+      <div class="lj-find-tools">
+        <button type="button" data-action="assistant-imports">${icon('download')}导入</button>
+        <button type="button" data-action="assistant-guide">${icon('book')}新手指引</button>
+      </div></header>
+      <section class="lj-finder" aria-label="搜索结果" hidden></section>`+homeBanner()+cards();
+    return title('我的角色','<button class="lj-soft" data-action="stock-roles">批量管理</button><button class="lj-primary" data-action="create-char">新建角色</button><button class="lj-soft" data-action="import-char">导入角色卡</button>') + `<div class="lj-row" style="margin-bottom:20px">${searchBox()}</div>`+cards();
   }
   function recentPage() {
     return title('最近对话',searchBox('搜索角色或故事'))+`<div class="lj-list">${sortedCharacters(true).map(({c,id})=>`<article class="lj-session-card"><div class="lj-session-head" data-action="toggle-sessions" data-id="${id}" role="button" tabindex="0"><img src="${escapeHtml(thumb(c))}" alt=""><div class="lj-session-info"><h3>${escapeHtml(c.name)}</h3><div class="lj-muted lj-small"><span data-round-avatar="${escapeHtml(c.avatar)}">${roundLabel(c)}</span> · <span data-archive-count="${escapeHtml(c.avatar)}">${preferences().stats[c.avatar]?.chats ?? '—'} 个存档</span></div></div><button class="lj-iconbutton ${preferences().pinned.includes(c.avatar)?'lj-badge':''}" data-action="pin" data-id="${id}" aria-pressed="${preferences().pinned.includes(c.avatar)}" aria-label="${preferences().pinned.includes(c.avatar)?'取消置顶':'置顶'} ${escapeHtml(c.name)}">${icon('pin')}</button><span>⌄</span></div><div class="lj-session-content" data-sessions="${id}" hidden></div></article>`).join('') || '<div class="lj-empty">暂无对话</div>'}</div>`;
@@ -6099,6 +6108,8 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     const pages={home:()=>homePage(),creator:()=>homePage(true),recent:recentPage,presets:presetsPage,'preset-editor':bookEditor,worlds:worldsPage,settings:settingsPage,usage:usagePage,workspace:settingsWorkspace,'world-editor':worldEditor};
     const content=route==='chat'?chatPage():`<main class="lj-main">${(pages[route] || pages.home)()}</main>`;
     root.innerHTML=sideBar()+content+bottomNav();
+    restoreSearchMarker();
+    if(route==='home')finder?.attach();
     const soundButton = root.querySelector('[data-action="page-sound"]');
     if (soundButton) updateSoundButton(soundButton);
     if(archivePopup && !archivePopup.anchor.isConnected)dismissArchiveMenu();
@@ -6422,6 +6433,158 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   function notesModal() {const c=selected();if(!c)return;modal('角色私有备注',`<textarea id="lj-notes-content" aria-label="角色备注">${escapeHtml(preferences().notes[c.avatar] || '')}</textarea><p class="lj-muted lj-small">备注只用于你自己查看，不发送给模型。</p><button class="lj-primary" data-action="save-notes">保存备注</button>`);}
   async function applyPreset(name,openSettings=false) {const manager=ctx().getPresetManager?.();const value=manager?.findPreset(name);if(value===undefined||value===null){toast('没有找到此预设');return;}if(manager.getSelectedPresetName()!==name)await manager.selectPreset(value);if(openSettings)openNative('generation');else{render();toast('已应用 '+name);}}
   function installedThemeIds(){return THEME_IDS.filter(id=>extensionNames.includes(id));}
+  // The standalone 1.0.0 build checks #ts-app before installing its styles,
+  // chat handlers and routing. Reserve its single-instance slot during startup
+  // only. Do not remove a running app or change anyone's enabled extensions.
+  let workspaceSlot;
+  function releaseWorkspaceSlot(){
+    workspaceSlot?.remove();
+    workspaceSlot=undefined;
+  }
+  function reserveWorkspaceSlot(){
+    const settings=ctx()?.extensionSettings;
+    if(!settings?.[KEY]?.enabled || $('#ts-app'))return;
+    const active=extensionNames.some(id=>/\/(?:tavern-search-workspace|lanjiu-start)$/i.test(id) &&
+      !settings.disabledExtensions?.includes(id));
+    if(!active)return;
+    workspaceSlot=D.createElement('div');
+    workspaceSlot.id='ts-app';
+    workspaceSlot.hidden=true;
+    workspaceSlot.setAttribute('data-lj-reserved','');
+    D.body.append(workspaceSlot);
+  }
+  if(event_types.APP_INITIALIZED)eventSource.once(event_types.APP_INITIALIZED,reserveWorkspaceSlot);
+  else eventSource.makeFirst?.(event_types.APP_READY,reserveWorkspaceSlot);
+
+  let finder, finderReady;
+  function setupFinder(){
+    finderReady=import('./assistant/finder.js?v='+VERSION).then(({installFinder})=>{
+      if(disposed)return;
+      finder=installFinder({
+        root, ctx, modal, closeDialog, escapeHtml, icon, toast,
+        characters:()=>characterEntries().map(({id,c})=>({id, key:c.avatar, name:c.name, thumb:thumb(c)})),
+        selectedKey:()=>selected()?.avatar,
+        preset:()=>ctx().getPresetManager?.()?.getSelectedPresetName?.() || '',
+        refresh:()=>{listOrder=null;render();scheduleCounts();},
+        open:openFound, settings:findableSettings,
+      });
+      listeners.push(()=>finder.dispose());
+      finder.attach();
+      return finder;
+    }).catch(error=>console.warn('[建设主题] 搜索助手未能载入', error));
+  }
+
+  // Only index labels of known controls, never current inputs, passwords,
+  // chat content or connection details.
+  function findableSettings(){
+    const items=[];
+    for(const [id,label] of Object.entries(fieldLabels)){
+      const field=D.getElementById(id);
+      if(!field || field.type==='password' || sourceHidden(field) || !label || /key|secret|password/i.test(id))continue;
+      const key=['generation','users','format','worlds','extensions'].find(key=>field.closest(screenConfig[key].source));
+      if(!key)continue;
+      const group=key==='extensions'?field.closest('.inline-drawer'):null;
+      const tab=group?tidy(group.querySelector('.inline-drawer-header')?.textContent):key==='worlds'?'关键词触发设置':'全部选项';
+      if(key==='extensions'&&!group || key==='worlds'&&!field.closest('#wiActivationSettings'))continue;
+      items.push({title:label,help:screenConfig[key].name+' · '+workspaceTabTitle(tab),keywords:label+' '+id,action:'field',field:id,key,tab});
+    }
+    return items;
+  }
+
+  let searchMarker;
+  function restoreSearchMarker(){
+    if(!searchMarker)return;
+    const {view,tab,selector}=searchMarker;
+    if(view!==navigationRevision||route!=='workspace'||tab!==workspaceTab){
+      searchMarker=null;
+      return;
+    }
+    const match=root.querySelector(selector);
+    if(match)(match.closest('.lj-field')||match).classList.add('lj-find-target');
+  }
+  function highlightControl(ids){
+    const candidates=new Set(ids);
+    for(const id of ids){
+      const field=D.getElementById(id);
+      if(field?.type!=='range')continue;
+      const counter=[...field.parentElement.querySelectorAll('input[type=number]')].find(other=>other.dataset.for===id || other.id===id+'_counter');
+      if(counter?.id)candidates.add(counter.id);
+    }
+    for(const id of candidates){
+      const field=D.getElementById(id);
+      if(!field)continue;
+      const control=root.querySelector('[data-source="'+fieldId(field)+'"]');
+      if(!control)continue;
+      for(let p=control.parentElement;p&&p!==root;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
+      const row=control.closest('.lj-field')||control;
+      searchMarker={view:navigationRevision,tab:workspaceTab,selector:'[data-source="'+fieldId(field)+'"]'};
+      restoreSearchMarker();
+      row.scrollIntoView({block:'center'});
+      return true;
+    }
+    return false;
+  }
+
+  async function openFound(action, data={}){
+    const pages={manage:'creator', world:'worlds', preset:'presets', usage:'usage', recent:'recent', settings:'settings'};
+    if(Object.hasOwn(pages,action))return navigate(pages[action]);
+    const groups={regex:'#regex_presets_block', quick:'#qr--editor', summary:'#memory_prompt_interval_auto'};
+    if(Object.hasOwn(groups,action))return openExtensionGroup(groups[action]);
+    const sections={api:'api', persona:'personas', users:'users', background:'backgrounds',
+      extensions:'extensions', format:'format', generation:'generation', global:'worlds', style:'users',
+      font:'users', length:'generation', backup:'account'};
+    if(action==='field' || Object.hasOwn(sections,action)){
+      const section=action==='field'?data.key:sections[action];
+      await openNative(section);
+      if(route!=='workspace'||workspaceKey!==section)return;
+      if(action==='field' && workspaceTabs().includes(data.tab)){workspaceTab=data.tab;render();}
+      const ids=action==='font'?['font_scale','font_scale_counter']:
+        action==='length'?(ctx().mainApi==='openai'?['openai_max_tokens']:['amount_gen','amount_gen_counter']):
+        action==='field'?[data.field]:[];
+      if(ids.length && !highlightControl(ids)){
+        if(workspaceTabs().includes('全部选项')){workspaceTab='全部选项';render();}
+        if(!highlightControl(ids))toast('当前接口没有显示这项设置，已打开对应页面。');
+      }
+      return;
+    }
+    if(action==='banner')return bannerMenu();
+    const id=ctx().characters.findIndex(c=>c?.avatar===data.key);
+    if(id<0){toast('请先选择一张角色卡。');return;}
+    if(action==='cover'||action==='story'){
+      await openNative('characters',id);
+      if(route!=='workspace'||workspaceKey!=='characters'||selected()?.avatar!==data.key)return;
+      if(action==='story'){workspaceTab='人设与故事';render();}
+      const selector=action==='cover'?'[data-action="change-cover"]':'[data-action="greetings"]';
+      searchMarker={view:navigationRevision,tab:workspaceTab,selector};
+      restoreSearchMarker();
+      root.querySelector(selector)?.scrollIntoView({block:'center'});
+      return;
+    }
+    if(!['chat','memory','chatBackdrop','archives','pair'].includes(action))return;
+    await openCharacter(id);
+    if(route!=='chat'||selected()?.avatar!==data.key)return;
+    if(action==='memory')return memoryModal();
+    if(action==='chatBackdrop')return backgroundModal();
+    if(action==='archives')return profileArchives(id);
+    if(action==='pair')return openPairPicker();
+  }
+
+  // An unrelated pending settings write can also emit SETTINGS_UPDATED.
+  // Before a theme reload, wait for the promise of this write as well.
+  async function persistThemeSwitch(){
+    const {saveSettings}=await import('/script.js');
+    if(typeof saveSettings!=='function')return persist(true);
+    const {eventTypes,eventSource}=ctx(),type=eventTypes.SETTINGS_UPDATED;
+    let done, timer;
+    const saved=new Promise((resolve,reject)=>{
+      done=resolve;
+      eventSource.on(type,done);
+      timer=W.setTimeout(()=>reject(new Error('保存主题选择超时，请检查酒馆连接。')),10000);
+    });
+    try{await Promise.all([saved,saveSettings()]);}
+    finally{W.clearTimeout(timer);eventSource.removeListener(type,done);}
+  }
+
   async function activate() {
     const p=preferences(),disabled=ctx().extensionSettings.disabledExtensions || [];
     const installed=installedThemeIds();
@@ -6432,21 +6595,21 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     p.enabled=true;
     if(activeThemes.length)ctx().extensionSettings.disabledExtensions=[...new Set([...disabled,...activeThemes])];
     try {
-      await persist(true);
+      await persistThemeSwitch();
     } catch (error) {
       p.enabled=previousEnabled;
       p.originalThemes=previousThemes;
       if(activeThemes.length)ctx().extensionSettings.disabledExtensions=ctx().extensionSettings.disabledExtensions.filter(id=>!activeThemes.includes(id));
       throw error;
     }
-    if(activeThemes.length)W.location.reload();
+    if(activeThemes.length || $('#ts-app'))W.location.reload();
     else mount();
   }
   async function restoreTheme() {
     const settings=ctx().extensionSettings, p=preferences();
     const previousThemes=p.originalThemes, previousDisabled=settings.disabledExtensions;
     releaseThemeSettings();
-    try{await persist(true);}catch(error){
+    try{await persistThemeSwitch();}catch(error){
       p.enabled=true;p.originalThemes=previousThemes;settings.disabledExtensions=previousDisabled;throw error;
     }
     W.location.reload();
@@ -6457,7 +6620,12 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     const action=el.dataset.action;
     try {
       if(resourceBusy||coverUploading)return;
-      if(action.startsWith('stock-'))await openStock(action.slice(6),el.dataset.name);
+      if(action.startsWith('assistant-')){
+        const ready=await finderReady;
+        if(!ready){toast('搜索助手还没加载好，请刷新页面后再试。');return;}
+        if(el.isConnected)await ready.go(action.slice(10));
+      }
+      else if(action.startsWith('stock-'))await openStock(action.slice(6),el.dataset.name);
       else if(action==='change-cover')changeCover(el.dataset.avatar);
       else if(action==='world-manage')showWholeBook();
       else if(action==='tool-return')await returnToToolChat();
@@ -6642,6 +6810,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     root=D.createElement('div');root.id='lj-root';D.body.append(root);D.body.classList.add('lj-active');
     portal=D.createElement('div');portal.id='lj-portal';D.body.append(portal);
     on(root,'click',handleClick);on(portal,'click',handleClick);
+    setupFinder();
     on(D,'click',event=>{if(archivePopup&&!archivePopup.el.contains(event.target)&&!archivePopup.anchor.contains(event.target))dismissArchiveMenu();},true);
     on(D,'click',e=>{
       if(!originalView && toolOrigin && route==='chat' && !e.target.closest('#lj-portal,dialog,.TH-popup,.lj-chat-command-panel') && !portal.querySelector('.lj-modal-backdrop'))toolOrigin=null;
@@ -6659,7 +6828,9 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       if(event.target.id==='lj-settings-search'){workspaceSearch=event.target.value;refreshWorkspaceFields();return;}
       if(event.target.id==='lj-search' && (route==='home' || route==='creator')){
         search=event.target.value;
+
         root.querySelector('#lj-character-grid').outerHTML=cards();
+        if(route==='home')event.target.dispatchEvent(new W.Event('lj-cards-filtered'));
         return;
       }
       if(event.target.id==='lj-search'){search=event.target.value;const position=event.target.selectionStart;const main=root.querySelector('.lj-main');const scroll=main?.scrollTop||0;render();const field=$('#lj-search');field?.focus();if(field?.type!=='search')field?.setSelectionRange(position,position);if(root.querySelector('.lj-main'))root.querySelector('.lj-main').scrollTop=scroll;}
@@ -6705,7 +6876,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     render();scheduleCounts();syncMemoryPrompt();
     observeDialogs();observeMessages();loadControlLabels();loadRoleWorlds();
   }
-  function cleanup(){disposed=true;dismissOriginalView();W.clearTimeout(refreshTimer);W.clearTimeout(toastTimer);listeners.splice(0).forEach(f=>{try{f();}catch(_){}});observers.forEach(o=>o.disconnect());all('.lj-message-actions,.lj-script-peek,.lj-generation-wait').forEach(e=>e.remove());all('.lj-has-script-peek').forEach(e=>e.classList.remove('lj-has-script-peek'));all('.lj-adapted-popup,.lj-command-back').forEach(e=>e.remove());all('.lj-chat-command-panel').forEach(e=>e.classList.remove('lj-chat-command-panel'));all('.lj-adapted-dialog').forEach(e=>e.classList.remove('lj-adapted-dialog','lj-vue-dialog'));D.getElementById('lj-character-banner-bar')?.remove();root?.remove();portal?.remove();style?.remove();removeThemeSwitch?.();toolbar?.remove();D.body.classList.remove('lj-active','lj-chat','lj-reading-tool','lj-native-open','lj-details-open','lj-profile-collapsed','lj-chat-mufy');D.documentElement.style.removeProperty('--lj-height');D.getElementById('lj-story-style')?.remove();if(activeMemoryPrompt)ctx()?.setExtensionPrompt(KEY,'',1,1,false,0);delete W.__LANJIU_LUMEOW_UI__;}
+  function cleanup(){releaseWorkspaceSlot();disposed=true;dismissOriginalView();W.clearTimeout(refreshTimer);W.clearTimeout(toastTimer);listeners.splice(0).forEach(f=>{try{f();}catch(_){}});observers.forEach(o=>o.disconnect());all('.lj-message-actions,.lj-script-peek,.lj-generation-wait').forEach(e=>e.remove());all('.lj-has-script-peek').forEach(e=>e.classList.remove('lj-has-script-peek'));all('.lj-adapted-popup,.lj-command-back').forEach(e=>e.remove());all('.lj-chat-command-panel').forEach(e=>e.classList.remove('lj-chat-command-panel'));all('.lj-adapted-dialog').forEach(e=>e.classList.remove('lj-adapted-dialog','lj-vue-dialog'));D.getElementById('lj-character-banner-bar')?.remove();root?.remove();portal?.remove();style?.remove();removeThemeSwitch?.();toolbar?.remove();D.body.classList.remove('lj-active','lj-chat','lj-reading-tool','lj-native-open','lj-details-open','lj-profile-collapsed','lj-chat-mufy');D.documentElement.style.removeProperty('--lj-height');D.getElementById('lj-story-style')?.remove();if(activeMemoryPrompt)ctx()?.setExtensionPrompt(KEY,'',1,1,false,0);delete W.__LANJIU_LUMEOW_UI__;}
   async function loadLocalCharacterAppearances() {
     try {
       const response = await W.fetch(new URL('./local-chat-appearance.json?v=' + VERSION, import.meta.url), {
@@ -6721,6 +6892,8 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     }
   }
   async function start() {
+    // The original workspace (order 999) has now had a chance to run its guard.
+    W.setTimeout(releaseWorkspaceSlot,0);
     if(!ctx()?.extensionSettings){W.setTimeout(start,600);return;}
     if(W.__LANJIU_LUMEOW_UI__)return;
     W.__LANJIU_LUMEOW_UI__={version:VERSION,cleanup};
