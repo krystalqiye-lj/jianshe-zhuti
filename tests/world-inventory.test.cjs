@@ -127,3 +127,93 @@ test('hybrid associations are protected even alongside a single primary owner', 
     assert.equal(row(r,'角色主书').persistent,true);
     assert.deepEqual(row(r,'角色主书').avatars,['甲.png']);
 });
+
+test('runtime widgets, circular references and accessors cannot break an inventory', async()=>{
+    const f=fake();
+    const nested = {};
+    nested.self=nested;
+    Object.defineProperty(nested,'element',{enumerable:true,get(){throw Error('getter executed');}});
+    class QuickReplyConfig { constructor(){this.setListDom={element:this};} }
+    f.context.extensionSettings.quickReplyV2={config:new QuickReplyConfig(),other:nested};
+    f.context.extensionSettings.repeat={shared:nested,world_info:{data:nested}};
+    nested.id='第三方';
+    for (const manual of [false,true]) {
+        const report=await scanInventory({...f,manual});
+        assert.deepEqual(report.issues,[]);
+        assert.equal(row(report,'故事').eligible,false);
+        assert.equal(row(report,'无关联').eligible,true);
+    }
+});
+test('manual removal reads only live ownership, even with unavailable archives or a missing persona', async()=>{
+    const f=fake();
+    const post=f.post;
+    delete f.context.powerUserSettings;
+    delete f.context.chatMetadata;
+    delete f.context.groups;
+    f.worlds.world_info.charLore.unshift(null);
+    f.post=async (url,payload)=>{
+        const data=await post(url,payload);
+        if(url==='/api/worldinfo/get') data.originalData={name:'已删除角色'};
+        return data;
+    };
+    const report=await scanInventory({...f,manual:true});
+    assert.deepEqual(report.issues,[]);
+    assert.equal(f.calls.some(([url])=>url.includes('chat')||url.includes('group')),false);
+    for (const name of ['角色主书','同名附加','故事']) assert.equal(row(report,name).eligible,false,name);
+    for (const name of ['无关联','待核对','内置','全局','筛选']) assert.equal(row(report,name).eligible,true,name);
+    assert.equal(row(report,'全局').caution,true);
+    assert.equal(row(report,'无关联').caution,false);
+});
+test('a deleted card, historical extra and old opening cannot block manual deletion',async()=>{
+    const f=fake(),post=f.post;
+    f.context.characters[0].world='无关联';
+    f.post=(url,payload)=>url==='/api/characters/all'?[]:post(url,payload);
+    const report=await scanInventory({...f,manual:true});
+    assert.ok(report.complete);
+    assert.equal(report.characters.length,0);
+    for(const name of ['无关联','故事','同名附加'])assert.ok(row(report,name).eligible);
+});
+test('manual checks fail safely if the server cannot confirm live owners',async()=>{
+    const f=fake(),post=f.post;
+    f.post=(url,payload)=>url==='/api/characters/all'?Promise.reject(Error('broken')):post(url,payload);
+    const r=await scanInventory({...f,manual:true});
+    assert.equal(r.complete,false);
+    assert.equal(r.rows.some(b=>b.eligible),false);
+});
+test('role removal includes main, extra and opening books once and protects owners outside the selection',async()=>{
+    const start=source.indexOf('function stockPlan(');
+    const end=source.indexOf('function stockValidate(',start);
+    const plan=vm.runInThisContext('('+source.slice(start,end)+')');
+    const f=fake();
+    f.context.characters[0].world='原主书';
+    f.worlds.world_names.push('原主书');
+    f.worlds.world_info.charLore[0].extraBooks.push('全局');
+    for(const avatars of [['甲.png'],['甲.png','乙.png']]){
+        const report=await scanInventory({...f,manual:true,roleTargets:avatars});
+        const names=plan(report,avatars).possible.map(r=>r.name);
+        assert.deepEqual(names.sort(),['角色主书','全局','故事',...(avatars.length>1?['同名附加']:[])].sort());
+        assert.ok(!names.includes('原主书'));
+        assert.ok(!f.calls.some(([url,p])=>url==='/api/worldinfo/get'&&p.name==='无关联'));
+    }
+});
+
+test('clears the orphaned editor field without triggering a save or touching another character or draft',()=>{
+    const start=source.indexOf('function clearStaleBookField(');
+    const end=source.indexOf('async function stockDeleteOne(',start);
+    const clear=vm.runInThisContext('('+source.slice(start,end)+')');
+    const avatar={value:'已删除.png'};
+    const book={value:'原书'};
+    const doc={getElementById:key=>key==='character_world'?book:avatar};
+    const context={characters:[{avatar:'现有.png'}],menuType:'characters'};
+    assert.equal(clear(doc,['已删除.png'],['原书'],context),true);
+    assert.equal(book.value,'');
+    book.value='原书';
+    clear(doc,[],['原书'],context);
+    assert.equal(book.value,'');
+    book.value='原书';
+    clear(doc,['已删除.png'],['原书'],{...context,menuType:'create'});
+    assert.equal(book.value,'原书');
+    avatar.value='现有.png';
+    clear(doc,['已删除.png'],['原书'],{...context,characterId:0});
+    assert.equal(book.value,'原书');
+});

@@ -28,7 +28,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-    const VERSION = '0.4.32';
+    const VERSION = '0.4.33';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -4844,8 +4844,13 @@ function worldSignature(data) {
 }
 
 // Build an inventory from native account APIs. Does not activate chats or change settings.
-async function scanInventory({context, worlds, post, focusBooks = null, progress = () => {}}) {
-    const issues = new Set(), limitations = new Set([
+async function scanInventory({context, worlds, post, focusBooks = null, manual = false, roleTargets = null, progress = () => {}}) {
+    // Deleting a book or a card uses live character bindings. Renaming a book
+    // still requires the complete inventory because it affects saved links.
+    const issues = new Set(), limitations = new Set(manual ? [
+        '核对的是现有角色的主书、附加书和开场故事。全局、面具和当前存档的使用情况仅作提醒。',
+        '不会逐个打开历史存档或检查脚本。删除后，引用这本书的存档和脚本将无法使用它。',
+    ] : [
         '酒馆只能列出当前账户接口可见的存档。已删角色留下的独立聊天目录、未登记的群聊文件可能查不到。',
         '脚本动态调用和未公开的扩展绑定无法全部核实。未找到绑定也可能是独立导入的书，不能据此认定它属于已删角色。',
     ]);
@@ -4877,19 +4882,19 @@ async function scanInventory({context, worlds, post, focusBooks = null, progress
     const liveNames = () => list(worlds?.world_names ?? context?.getWorldInfoNames?.()).slice();
     const names = await guard('世界书目录未加载，请等待酒馆加载完成后再试。', liveNames) || [];
     const liveCards = await guard('角色列表未加载。', () => list(context?.characters).slice()) || [];
-    const liveGroups = await guard('群组列表未加载。', () => list(context?.groups).slice()) || [];
+    const liveGroups = manual ? [] : await guard('群组列表未加载。', () => list(context?.groups).slice()) || [];
     notify('正在核对世界书和角色列表');
     let freshNames;
     try {
         freshNames = list(await post('/api/worldinfo/list', {})).map(f => f.file_id ?? f.name);
         valid(freshNames.every(filename));
-        if (!sameSet(freshNames, names)) issues.add('酒馆中的世界书列表有变化，请刷新后重新检查。');
+        if (!manual && !sameSet(freshNames, names)) issues.add('酒馆中的世界书列表有变化，请刷新后重新检查。');
     } catch {
         freshNames = [];
         // Earlier releases supply only the loaded world_names catalog.
         limitations.add('当前酒馆未返回独立世界书目录，已核对页面中的书名。若刚导入或改名，请刷新后重新检查。');
     }
-    for (const name of new Set([...names, ...freshNames])) {
+    for (const name of new Set(manual ? names : [...names, ...freshNames])) {
         if (!filename(name)) { issues.add('有世界书的文件名无法识别。'); continue; }
         const rec = {name, entries:null, signature:null, refs:new Map(), protect:new Set(), old:new Set(), notes:new Set()};
         // Hosts sanitize names before loading the file. Different disk names must not resolve to one target.
@@ -4902,6 +4907,9 @@ async function scanInventory({context, worlds, post, focusBooks = null, progress
     for (const books of byId.values()) if (books.length > 1) {
         for (const book of books) book.protect.add('文件名存在大小写或字符形式冲突');
     }
+    // Only file identity warnings can stop a manual delete. Import notes and
+    // references outside live characters must not be mistaken for ownership.
+    const unsafeNames = new Set([...byName.values()].filter(b=>b.protect.size).map(b=>b.name));
     counts.worlds = byName.size;
     function add(names, type, label, avatar=null) {
         if (names == null) return;
@@ -4911,7 +4919,11 @@ async function scanInventory({context, worlds, post, focusBooks = null, progress
             const hits = new Set(byId.get(norm(n)));
             if (/\.json$/i.test(n)) for (const b of byId.get(norm(n.slice(0,-5))) || []) hits.add(b);
             for (const b of hits) {
-                if (type === 'protect') b.protect.add(label);
+                if (manual && ['primary','extra','story'].includes(type)) {
+                    // Approximate matches can protect a book but cannot justify a cascade.
+                    if (n !== b.name || hits.size !== 1) unsafeNames.add(b.name);
+                    b.refs.set(JSON.stringify([type,avatar,label]), {type,avatar,label});
+                } else if (type === 'protect') b.protect.add(label);
                 else if (n !== b.name || hits.size !== 1) b.protect.add(label + '（书名近似或冲突）');
                 else if (type === 'old') b.old.add(label);
                 else b.refs.set(JSON.stringify([type,avatar,label]), {type,avatar,label});
@@ -4922,56 +4934,85 @@ async function scanInventory({context, worlds, post, focusBooks = null, progress
         'worldname','worldnames','lorebookname','lorebooknames','worldbookname','worldbooknames','extrabooks','boundworlds']);
     function extraLinks(data, skip=[]) {
         const why = '其他扩展的世界书设置中出现同名';
-        function walk(d, active, root=false) {
-            if (Array.isArray(d)) for (const v of d) walk(v,active);
-            else if (object(d)) {
-                for (const [k,v] of Object.entries(d)) {
-                    if (root && skip.includes(k)) continue;
-                    if (active) add(k,'protect',why);
-                    if (typeof v === 'object' || typeof v === 'string')
-                        walk(v, active || fields.has(k.toLowerCase().replace(/[_-]/g,'')));
-                }
-            } else if (active && typeof d === 'string') add(d,'protect',why);
+        // Extensions may hold live jQuery/DOM widgets, getters and cyclic objects.
+        // Inspect only plain stored data and visit each object once per search mode.
+        const visited = [new WeakSet(),new WeakSet()];
+        const stack = [[data,false,true]];
+        while (stack.length) {
+            const [d,active,root] = stack.pop();
+            if (typeof d === 'string') { if (active) add(d,'protect',why); continue; }
+            if (!d || typeof d !== 'object') continue;
+            const seen = visited[Number(active)];
+            if (seen.has(d)) continue;
+            seen.add(d);
+            if (!Array.isArray(d)) {
+                const proto = Object.getPrototypeOf(d);
+                if (proto && Object.getPrototypeOf(proto) !== null) continue;
+            }
+            for (const k of Object.keys(d)) {
+                if (root && skip.includes(k)) continue;
+                const v = Object.getOwnPropertyDescriptor(d,k)?.value;
+                if (active && !Array.isArray(d)) add(k,'protect',why);
+                if (v && (typeof v === 'object' || typeof v === 'string'))
+                    stack.push([v,active || fields.has(k.toLowerCase().replace(/[_-]/g,'')),false]);
+            }
         }
-        walk(data,false,true);
     }
     const freshCards = await guard('未能核实所有角色，请稍后重新检查。', async () => list(await post('/api/characters/all',{})));
-    const freshGroups = await guard('未能核实所有群组，请稍后重新检查。', async () => list(await post('/api/groups/all',{})));
+    const freshGroups = manual ? [] : await guard('未能核实所有群组，请稍后重新检查。', async () => list(await post('/api/groups/all',{})));
     const avatars = a => a.map(c => c?.avatar);
     const initialAvatars = avatars(liveCards);
     const groupIds = a => a.map(g => String(g?.id));
-    if (freshCards && !sameSet(avatars(freshCards),avatars(liveCards))) issues.add('角色列表已变化，请刷新后重新检查。');
+    if (!manual && freshCards && !sameSet(avatars(freshCards),avatars(liveCards))) issues.add('角色列表已变化，请刷新后重新检查。');
     if (freshGroups && !sameSet(groupIds(freshGroups),groupIds(liveGroups))) issues.add('群组列表已变化，请刷新后重新检查。');
-    for (const c of [...liveCards,...(freshCards || [])]) {
+    // A deleted card may still be cached in a tab. Only existing server
+    // avatars participate in a manual check, including cards added in another tab.
+    for (const c of [...(manual ? [] : liveCards),...(freshCards || [])]) {
         if (!validAvatar(c?.avatar)) { issues.add('有角色的文件名无法识别。'); continue; }
         cards.set(c.avatar,c);
     }
     const characters = [...cards.values()].map(c => ({avatar:c.avatar,name:String(c.name || c.avatar)}));
     counts.characters = characters.length;
+    const owners = roleTargets && new Set(roleTargets);
+    // The local copy of a selected card may still point at its former book.
+    // Only the server can nominate that card's primary book for removal.
+    const inspectLocal = c=>!manual || (cards.has(c?.avatar) && !owners?.has(c.avatar));
     function card(c) {
         const avatar = c.avatar;
         const ext = c.data?.extensions || {};
         valid(object(ext));
         add(ext.world, 'primary', '角色主书 · ' + avatar, avatar);
         add(c.world,'primary','旧版角色主书 · ' + avatar, avatar);
-        extraLinks(ext,['world']);
+        if (!manual) extraLinks(ext,['world']);
         if (c.data?.character_book) {
             const embedded = c.data.character_book.name ? [c.data.character_book.name] : [c.name + "'s Lorebook", c.name + '的世界书'];
             add(embedded.filter(n => n !== ext.world), 'protect', '现有角色的内置书同名 · ' + avatar);
         }
     }
-    await guard('部分页面角色数据无法核对。', () => { for (const c of liveCards) card(c); });
+    await guard('部分页面角色数据无法核对。', () => { for (const c of liveCards) if (inspectLocal(c)) card(c); });
     await pool([...cards.values()], async c => guard('角色详情未能读取 · ' + c.avatar, async () => {
+        // Native shallow rows already include extensions.world on recent versions.
+        if (manual && c.shallow && object(c.data?.extensions) && Object.hasOwn(c.data.extensions,'world')) {
+            card(c);
+            return;
+        }
         const full = c.shallow || !c.data ? await post('/api/characters/get', {avatar_url:c.avatar}) : c;
         valid(full?.avatar === c.avatar && !full.shallow && object(full.data));
         card(full);
     }));
+    // Look up live owners by avatar or its extensionless key. Do not infer
+    // ownership from the display name of a character or a world book.
+    const byAvatarKey = new Map();
+    for (const c of characters) for (const key of [norm(c.avatar),norm(c.avatar.slice(0,-4))]) {
+        if (!byAvatarKey.has(key)) byAvatarKey.set(key,[]);
+        byAvatarKey.get(key).push(c);
+    }
     const links = (key,names,type,label) => {
         valid(typeof key === 'string' && key.trim());
-        const found = characters.filter(c => norm(c.avatar) === norm(key) || norm(c.avatar.replace(/\.[^/.]+$/,'')) === norm(key));
+        const found = byAvatarKey.get(norm(key)) || [];
         if (found.length) for (const c of found) add(names,type,label + ' · ' + c.avatar,c.avatar);
         else {
-            remember(type === 'story' && key.endsWith('.png') ? key : key + '.png');
+            if (!manual) remember(type === 'story' && key.endsWith('.png') ? key : key + '.png');
             add(names,'old',label + '原关联的角色已找不到 · ' + key);
         }
     };
@@ -4980,176 +5021,231 @@ async function scanInventory({context, worlds, post, focusBooks = null, progress
         add(meta.world_info,type,label,avatar);
         extraLinks(meta,['world_info']);
     }
+    const themeNames = new Set(['lanjiu_lumeow_ui','jianshe_theme','jianshe-zhuti']);
+    function checkSource(label,required,run) {
+        try { run(); }
+        catch {
+            if (required) issues.add(label);
+            else limitations.add(label);
+        }
+    }
     function active() {
-        valid(object(worlds?.world_info));
-        add(list(worlds.selected_world_info),'global','全局启用');
-        const saved = worlds.getWorldInfoSettings?.()?.world_info ?? context.worldInfoSettings?.world_info;
-        for (const info of new Set([worlds.world_info, saved])) {
-            if (info == null) continue;
-            if (!object(info)) { add(info,'global','全局启用'); continue; }
-            add(info.globalSelect,'global','全局启用');
-            for (const it of values(info.charLore ?? [])) links(it.name,it.extraBooks,'extra','角色附加书');
-        }
-        const power = context?.powerUserSettings;
-        valid(object(power) && object(power.persona_descriptions));
-        add(power.persona_description_lorebook,'persona','当前面具');
-        counts.personas = Object.keys(power.persona_descriptions).length;
-        for (const [id,d] of Object.entries(power.persona_descriptions)) {
-            if (typeof d === 'string') continue;
-            valid(object(d));
-            add(d.lorebook,'persona','面具 · ' + (power.personas?.[id] || id));
-        }
-        valid(object(context.extensionSettings));
-        for (const [namespace,prefs] of Object.entries(context.extensionSettings)) {
-            if (!object(prefs)) continue;
-            const theme = ['lanjiu_lumeow_ui','jianshe_theme','jianshe-zhuti'].includes(namespace);
-            if (theme) {
-                for (const store of [prefs.lastChats,prefs.notes,prefs.backgrounds,prefs.stats,prefs.greetingNames]) {
-                    if (object(store)) for (const id of Object.keys(store)) if (id.endsWith('.png')) remember(id);
+        let saved;
+        checkSource('未能读取额外的世界书设置。',false,()=>{
+            saved = worlds.getWorldInfoSettings?.()?.world_info ?? context.worldInfoSettings?.world_info;
+        });
+        const infos = new Set([worlds?.world_info,saved]);
+        checkSource('未能读取角色附加书，请刷新后重试。',true,()=>{
+            valid(worlds?.world_info != null || saved != null || !cards.size);
+            for (const info of infos) {
+                if (!object(info)) continue;
+                for (const it of values(info.charLore ?? [])) {
+                    if (!it?.extraBooks?.length) continue;
+                    links(it.name,it.extraBooks,'extra','角色附加书');
                 }
             }
-            if (theme && prefs.stories != null) {
+        });
+        checkSource('未能读取现有角色的开场故事，请刷新后重试。',true,()=>{
+            valid(object(context.extensionSettings));
+            for (const namespace of themeNames) {
+                const prefs = context.extensionSettings[namespace];
+                if (!object(prefs)) continue;
+                if (!manual) {
+                    for (const store of [prefs.lastChats,prefs.notes,prefs.backgrounds,prefs.stats,prefs.greetingNames]) {
+                        if (object(store)) for (const id of Object.keys(store)) if (id.endsWith('.png')) remember(id);
+                    }
+                }
+                if (prefs.stories == null) continue;
                 valid(object(prefs.stories));
                 for (const [avatar,stories] of Object.entries(prefs.stories)) {
+                    if (!stories || (manual && !byAvatarKey.has(norm(avatar)))) continue;
                     for (const story of values(stories)) if (story != null) {
                         valid(object(story));
-                        links(avatar,story.world,'story','开场故事');
+                        if (story.world) links(avatar,story.world,'story','开场故事');
                     }
                 }
             }
-            extraLinks(prefs,theme ? ['stories'] : []);
-        }
-        metadata(context.chatMetadata,context.groupId == null ? 'chat':'group','当前打开的存档',
-            context.groupId == null ? liveCards[context.characterId]?.avatar ?? null : null);
+        });
+        checkSource('没有读到全局世界书设置。',!manual,()=>{
+            if (!manual) valid(worlds.selected_world_info != null);
+            add(worlds.selected_world_info,'global','全局启用');
+            for (const info of infos) add(object(info) ? info.globalSelect : info,'global','全局启用');
+        });
+        checkSource('没有读到面具设置。',!manual,()=>{
+            const power = context?.powerUserSettings;
+            valid(object(power));
+            add(power.persona_description_lorebook,'persona','当前面具');
+            const descriptions = power.persona_descriptions ?? {};
+            valid(object(descriptions));
+            counts.personas = Object.keys(descriptions).length;
+            for (const [id,d] of Object.entries(descriptions)) {
+                if (d == null || typeof d === 'string') continue;
+                valid(object(d));
+                add(d.lorebook,'persona','面具 · ' + (power.personas?.[id] || id));
+            }
+        });
+        checkSource('没有读到当前存档的世界书设置。',!manual,()=>{
+            if (context.chatMetadata == null && context.groupId == null && context.characterId == null) return;
+            if (manual) add(context.chatMetadata?.world_info,'chat','当前打开的存档');
+            else metadata(context.chatMetadata,context.groupId == null ? 'chat':'group','当前打开的存档',
+                context.groupId == null ? liveCards[context.characterId]?.avatar ?? null : null);
+        });
+        if (!manual) checkSource('部分扩展的世界书设置无法核实。',true,()=>{
+            extraLinks(context.extensionSettings,[...themeNames]);
+            for (const namespace of themeNames) extraLinks(context.extensionSettings[namespace],['stories']);
+        });
     }
-    await guard('全局、面具、开场故事或当前存档信息未加载完整。', active);
-    const groupChats = new Map();
-    for (const g of [...liveGroups,...(freshGroups || [])]) await guard('有群组缺少标识、成员或存档列表。', () => {
-        valid(g?.id != null && String(g.id).trim());
-        const id = String(g.id), name = String(g.name || id);
-        const members = list(g.members).slice();
-        valid(members.every(filename));
-        for (const m of members) if (m.endsWith('.png')) remember(m);
-        const prior = groupMap.get(id);
-        if (prior && !sameSet(prior.members,members)) issues.add('群组成员有变化，请刷新后重新检查。');
-        groupMap.set(id,{id,name,members:[...new Set([...(prior?.members || []),...members])]});
-        if (g.chat_metadata != null) metadata(g.chat_metadata,'group','旧版群聊 · ' + name);
-        for (const m of values(g.past_metadata ?? {})) metadata(m,'group','群聊历史存档 · ' + name);
-        const ids = new Set(list(g.chats).map(i => String(i ?? '')));
-        if (g.chat_id != null) ids.add(String(g.chat_id));
-        if (!ids.size && Number(g.chat_size) > 0) issues.add('群聊存档缺少标识 · ' + name);
-        for (const key of ids) {
-            if (!filename(key)) { issues.add('群聊存档缺少标识 · ' + name); continue; }
-            groupChats.set(key,name);
+    active();
+    let groups = [];
+    if (!manual) {
+        const groupChats = new Map();
+        for (const g of [...liveGroups,...(freshGroups || [])]) await guard('有群组缺少标识、成员或存档列表。', () => {
+            valid(g?.id != null && String(g.id).trim());
+            const id = String(g.id), name = String(g.name || id);
+            const members = list(g.members).slice();
+            valid(members.every(filename));
+            for (const m of members) if (m.endsWith('.png')) remember(m);
+            const prior = groupMap.get(id);
+            if (prior && !sameSet(prior.members,members)) issues.add('群组成员有变化，请刷新后重新检查。');
+            groupMap.set(id,{id,name,members:[...new Set([...(prior?.members || []),...members])]});
+            if (g.chat_metadata != null) metadata(g.chat_metadata,'group','旧版群聊 · ' + name);
+            for (const m of values(g.past_metadata ?? {})) metadata(m,'group','群聊历史存档 · ' + name);
+            const ids = new Set(list(g.chats).map(i => String(i ?? '')));
+            if (g.chat_id != null) ids.add(String(g.chat_id));
+            if (!ids.size && Number(g.chat_size) > 0) issues.add('群聊存档缺少标识 · ' + name);
+            for (const key of ids) {
+                if (!filename(key)) { issues.add('群聊存档缺少标识 · ' + name); continue; }
+                groupChats.set(key,name);
+            }
+        });
+        groups = [...groupMap.values()];
+        counts.groups = groups.length;
+        notify('正在核对单聊和群聊存档');
+        const chatKey = (avatar,file) => JSON.stringify([avatar,file]);
+        const archiveId = f => f?.file_id || (typeof f?.file_name === 'string' && f.file_name.replace(/\.jsonl$/i,''));
+        const checked = new Set(), visible = new Set();
+        const recent = await guard('未能核查全部可见存档，包括无角色存档。', async () =>
+            list(await post('/api/chats/recent',{metadata:true})));
+        for (const f of recent || []) await guard('有存档缺少标识或无法核对绑定。', () => {
+            const id = archiveId(f);
+            valid(filename(id));
+            const isGroup = f.group != null;
+            const avatar = f.avatar ?? null;
+            if (avatar) remember(avatar);
+            if (isGroup && !groupChats.has(id)) groupChats.set(id,groupMap.get(String(f.group))?.name || '其他群聊');
+            const key = isGroup ? chatKey(null,id) : chatKey(avatar || '',id);
+            visible.add(key);
+            if (f.chat_metadata != null) {
+                metadata(f.chat_metadata,isGroup ? 'group' : 'chat',isGroup ? '群聊存档 · ' + groupChats.get(id) : '单聊存档 · ' + (avatar || '无角色'), avatar);
+                checked.add(key);
+            } else if (!avatar && !isGroup) issues.add('有无角色存档未返回绑定信息。');
+        });
+        function archiveHeader(response,type,label,avatar=null) {
+            const first = list(response)[0];
+            valid(object(first));
+            if (first.chat_metadata != null) metadata(first.chat_metadata,type,label,avatar);
+            else if ('mes' in first || 'name' in first || 'character_name' in first || 'user_name' in first) {
+                limitations.add('部分旧存档没有独立绑定信息，建议在清理前单独确认。');
+            } else valid(false);
         }
-    });
-    const groups = [...groupMap.values()];
-    counts.groups = groups.length;
-    notify('正在核对单聊和群聊存档');
-    const chatKey = (avatar,file) => JSON.stringify([avatar,file]);
-    const archiveId = f => f?.file_id || (typeof f?.file_name === 'string' && f.file_name.replace(/\.jsonl$/i,''));
-    const checked = new Set(), visible = new Set();
-    const recent = await guard('未能核查全部可见存档，包括无角色存档。', async () =>
-        list(await post('/api/chats/recent',{metadata:true})));
-    for (const f of recent || []) await guard('有存档缺少标识或无法核对绑定。', () => {
-        const id = archiveId(f);
-        valid(filename(id));
-        const isGroup = f.group != null;
-        const avatar = f.avatar ?? null;
-        if (avatar) remember(avatar);
-        if (isGroup && !groupChats.has(id)) groupChats.set(id,groupMap.get(String(f.group))?.name || '其他群聊');
-        const key = isGroup ? chatKey(null,id) : chatKey(avatar || '',id);
-        visible.add(key);
-        if (f.chat_metadata != null) {
-            metadata(f.chat_metadata,isGroup ? 'group' : 'chat',isGroup ? '群聊存档 · ' + groupChats.get(id) : '单聊存档 · ' + (avatar || '无角色'), avatar);
-            checked.add(key);
-        } else if (!avatar && !isGroup) issues.add('有无角色存档未返回绑定信息。');
-    });
-    function archiveHeader(response,type,label,avatar=null) {
-        const first = list(response)[0];
-        valid(object(first));
-        if (first.chat_metadata != null) metadata(first.chat_metadata,type,label,avatar);
-        else if ('mes' in first || 'name' in first || 'character_name' in first || 'user_name' in first) {
-            limitations.add('部分旧存档没有独立绑定信息，建议在清理前单独确认。');
-        } else valid(false);
-    }
-    let done = 0;
-    const targets = [...cards.values(), ...Array.from(missing,avatar => ({avatar,missing:true}))];
-    counts.retainedChecks = missing.size;
-    await pool(targets, async c => guard('无法核对角色存档 · ' + c.avatar, async () => {
-        const avatar = c.avatar;
-        const data = await post('/api/characters/chats',{avatar_url:avatar,simple:true});
-        if (data?.error) {
-            if (recent && (c.missing || c.chat_size === 0) && !recent.some(f => f?.avatar === avatar)) {
-                if (c.missing) {
-                    limitations.add('部分旧角色的存档目录不存在或无法访问，清理前请核实保留的聊天。');
+        let done = 0;
+        const targets = [...cards.values(), ...Array.from(missing,avatar => ({avatar,missing:true}))];
+        counts.retainedChecks = missing.size;
+        await pool(targets, async c => guard('无法核对角色存档 · ' + c.avatar, async () => {
+            const avatar = c.avatar;
+            const data = await post('/api/characters/chats',{avatar_url:avatar,simple:true});
+            if (data?.error) {
+                if (recent && (c.missing || c.chat_size === 0) && !recent.some(f => f?.avatar === avatar)) {
+                    if (c.missing) {
+                        limitations.add('部分旧角色的存档目录不存在或无法访问，清理前请核实保留的聊天。');
+                        return;
+                    }
+                    limitations.add('有零聊天记录的角色未返回存档目录，已交叉核对可见记录。');
                     return;
                 }
-                limitations.add('有零聊天记录的角色未返回存档目录，已交叉核对可见记录。');
-                return;
+                valid(false);
             }
-            valid(false);
-        }
-        const files = values(data);
-        if (!files.length && Number(c.chat_size) > 0) issues.add('有聊天数据但未列出存档 · ' + avatar);
-        for (const file of files) {
-            const id = archiveId(file);
-            if (!filename(id)) { issues.add('单聊存档缺少标识 · ' + avatar); continue; }
-            const key = chatKey(avatar,id);
+            const files = values(data);
+            if (!files.length && Number(c.chat_size) > 0) issues.add('有聊天数据但未列出存档 · ' + avatar);
+            for (const file of files) {
+                const id = archiveId(file);
+                if (!filename(id)) { issues.add('单聊存档缺少标识 · ' + avatar); continue; }
+                const key = chatKey(avatar,id);
+                visible.add(key);
+                if (checked.has(key)) continue;
+                await guard('单聊存档头无法读取 · ' + avatar, async () => {
+                    const label = '单聊存档 · ' + avatar;
+                    if (file.chat_metadata != null) metadata(file.chat_metadata,'chat',label,avatar);
+                    else archiveHeader(await post('/api/chats/get',{avatar_url:avatar,file_name:id}),'chat',label,avatar);
+                    checked.add(key);
+                });
+            }
+            notify('正在核对角色存档 ' + (++done) + ' / ' + targets.length);
+        }));
+        await pool([...groupChats],async ([id,name]) => guard('无法核对群聊存档 · ' + name, async () => {
+            const key = chatKey(null,id);
             visible.add(key);
-            if (checked.has(key)) continue;
-            await guard('单聊存档头无法读取 · ' + avatar, async () => {
-                const label = '单聊存档 · ' + avatar;
-                if (file.chat_metadata != null) metadata(file.chat_metadata,'chat',label,avatar);
-                else archiveHeader(await post('/api/chats/get',{avatar_url:avatar,file_name:id}),'chat',label,avatar);
-                checked.add(key);
-            });
-        }
-        notify('正在核对角色存档 ' + (++done) + ' / ' + targets.length);
-    }));
-    await pool([...groupChats],async ([id,name]) => guard('无法核对群聊存档 · ' + name, async () => {
-        const key = chatKey(null,id);
-        visible.add(key);
-        if (checked.has(key)) return;
-        archiveHeader(await post('/api/chats/group/get',{id}),'group','群聊存档 · ' + name);
-        checked.add(key);
-    }));
-    if ([...visible].some(k => !checked.has(k))) issues.add('部分存档缺少绑定数据，暂不清理。');
-    counts.groupChats = groupChats.size;
-    counts.chats = visible.size - groupChats.size;
-    done = 0;
-    const inspectBooks = [...byName.values()].filter(book=>!focusBooks||focusBooks.includes(book.name));
-    await pool(inspectBooks, async book => guard('无法读取世界书 · ' + book.name, async () => {
-        const d = await post('/api/worldinfo/get',{name:book.name});
-        const entries = values(d.entries);
-        book.entries = entries.length;
-        book.signature = worldSignature(d);
-        if (d.originalData) book.notes.add('有原始导入数据，无法据此确认原角色');
-        for (const entry of entries) {
-            valid(object(entry));
-            const filter = entry.characterFilter || entry.character_filter;
-            if (filter?.names?.length || filter?.tags?.length) book.protect.add('含角色或标签筛选条件');
+            if (checked.has(key)) return;
+            archiveHeader(await post('/api/chats/group/get',{id}),'group','群聊存档 · ' + name);
+            checked.add(key);
+        }));
+        if ([...visible].some(k => !checked.has(k))) issues.add('部分存档缺少绑定数据，暂不清理。');
+        counts.groupChats = groupChats.size;
+        counts.chats = visible.size - groupChats.size;
+    }
+    let done = 0;
+    const requested = focusBooks && new Set(focusBooks);
+    const inspectBooks = [...byName.values()].filter(book=>
+        (!requested || requested.has(book.name)) &&
+        (!owners || [...book.refs.values()].some(r=>owners.has(r.avatar))));
+    await pool(inspectBooks, async book => {
+        try {
+            const d = await post('/api/worldinfo/get',{name:book.name});
+            const entries = values(d.entries);
+            book.entries = entries.length;
+            book.signature = worldSignature(d);
+            if (!manual && d.originalData) book.notes.add('有原始导入数据，无法据此确认原角色');
+            for (const entry of entries) {
+                valid(object(entry));
+                const filter = entry.characterFilter || entry.character_filter;
+                if (filter?.names?.length || filter?.tags?.length) book.protect.add('含角色或标签筛选条件');
+            }
+        } catch {
+            book.signature = null;
+            if (manual) book.protect.add('这本书无法读取或备份');
+            else issues.add('无法读取世界书 · ' + book.name);
         }
         notify('正在核对世界书 ' + (++done) + ' / ' + inspectBooks.length);
-    }));
+    });
     await guard('核查期间重新读取绑定失败。', () => {
         if (!sameSet(liveNames(),names) || !sameSet(avatars(context.characters),initialAvatars)) {
             issues.add('核查期间角色或书目已变化，请重新检查。');
         }
-        for (const c of context.characters) card(c);
+        for (const c of context.characters) if (inspectLocal(c)) card(c);
         active();
-        if (missing.size !== counts.retainedChecks) issues.add('核查期间旧角色线索有变化，请重新检查。');
+        if (!manual && missing.size !== counts.retainedChecks) issues.add('核查期间旧角色线索有变化，请重新检查。');
     });
     const complete = !issues.size;
     const rows = inspectBooks.map(b => {
         const refs = [...b.refs.values()].sort((x,y) => x.label.localeCompare(y.label) || x.type.localeCompare(y.type));
         const avatars = [...new Set(refs.filter(r => ['primary','extra','story'].includes(r.type)).map(r => r.avatar))];
         const persistent = !!b.protect.size || !!(refs.length && b.old.size) || refs.some(r => ['global','persona','chat','group'].includes(r.type));
+        if (manual) {
+            const readable = complete && !!b.signature && !unsafeNames.has(b.name);
+            const eligible = readable && !avatars.length;
+            const caution = persistent || !!b.old.size;
+            const status = avatars.length ? 'bound' : !eligible ? 'incomplete' :
+                b.old.size && !persistent ? 'historical' : caution ? 'review' : 'free';
+            return {name:b.name, entries:b.entries, signature:b.signature, status, eligible, caution, readable,
+                avatars, persistent, refs, references:refs.map(r=>r.label), hints:[...b.protect,...b.old,...b.notes].sort()};
+        }
         const status = refs.length ? 'linked' : !complete ? 'incomplete' : b.protect.size ? 'protected' : b.old.size ? 'historical' : 'unknown';
         return {name:b.name, entries:b.entries, signature:b.signature, status, eligible:complete && !refs.length && !persistent,
             avatars, persistent, refs, references:refs.map(r => r.label), hints:[...b.protect,...b.old,...b.notes].sort()};
     });
-    return {complete,issues:[...issues],limitations:[...limitations],counts,groups,characters,rows};
+    if (manual && roleTargets) groups = (Array.isArray(context.groups) ? context.groups : [])
+        .filter(g=>Array.isArray(g?.members)).map(g=>({name:String(g.name||g.id),members:g.members.slice()}));
+    return {complete,manual,issues:[...issues],limitations:[...limitations],counts,groups,characters,rows};
 }
 
 // Account-local backups. Keep large binary data out of settings and off the chat timeline.
@@ -5292,7 +5388,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   })();
   // World resources use the active account only. An inventory is never a delete job.
   let resourceBusy=false;
-  const stockLabel={linked:'正在使用',protected:'需保留核对',unknown:'未发现绑定',historical:'有旧关联',incomplete:'未查全'};
+  const stockLabel={bound:'角色正在用',review:'请单独勾选',free:'未绑定角色',linked:'正在使用',protected:'需保留核对',unknown:'未发现绑定',historical:'有旧关联',incomplete:'未查全'};
   function worldsPage(){
     const query=search.trim().toLowerCase(), names=worldBookNames().filter(n=>n.toLowerCase().includes(query));
     const op=(action,label,name,cls='')=>`<button class="${cls}" data-action="stock-${action}" data-name="${escapeHtml(name)}">${label}</button>`;
@@ -5332,11 +5428,11 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     return `<label class="lj-stock-item">${selectable?`<input type="checkbox" data-key="${i}" ${checked?'checked':''}>`:icon('book')}
     <span><strong>${escapeHtml(row.name)}</strong><small>${row.entries??'未知'} 条 · ${stockLabel[row.status]}　${escapeHtml(stockWhy(row))}</small></span></label>`;
   }
-  async function stockScan(sheet,focusBooks){
+  async function stockScan(sheet,focusBooks,manual=false,roleTargets=null){
     const current=ctx(), worlds=await loadRoleWorlds();
     if(sheet.owner&&current.extensionSettings!==sheet.owner)throw Error('账号已切换，请关闭窗口后重新检查。');
-    if(!worlds)throw Error('世界书还没加载完成，请稍后重试。');
-    const result=await stockEngine.scanInventory({context:current,worlds,focusBooks,post,progress:sheet.progress});
+    if(!worlds&&!roleTargets)throw Error('世界书还没加载完成，请稍后重试。');
+    const result=await stockEngine.scanInventory({context:current,worlds,focusBooks,manual,roleTargets,post,progress:sheet.progress});
     if(!sheet.visible()||ctx().extensionSettings!==current.extensionSettings)throw Error('页面或账户已切换，请重新核查。');
     return result;
   }
@@ -5360,22 +5456,22 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       }catch(error){toast(error.message);}finally{b.disabled=false;}
     };
   }
-  // Only confirmed, exclusive card books are suggested. A retained chat always wins.
+  // A shared book follows the deletion only when all owners are selected.
   function stockPlan(report,avatars){
     const chosen=new Set(avatars);
     const related=report.rows.filter(r=>r.avatars.some(a=>chosen.has(a)));
-    const possible=related.filter(r=>report.complete&&!r.persistent&&r.avatars.every(a=>chosen.has(a)));
-    const suggested=possible.filter(r=>r.avatars.length===1&&r.refs.some(x=>x.type==='primary')&&!r.hints.some(s=>s.includes('原关联')));
-    return {possible,suggested,kept:related.filter(r=>!possible.includes(r))};
+    const possible=related.filter(r=>report.complete&&r.readable&&r.avatars.every(a=>chosen.has(a)));
+    return {possible,kept:related.filter(r=>!possible.includes(r))};
   }
   function stockValidate(report,initial,avatars,names){
+    if(report.manual!==initial.manual)throw Error('操作已改变，请重新选择。');
     if(!report.complete&&names.length)throw Error('还有绑定未能核实，世界书暂不删除。');
     const sameRole=(c)=>initial.characters.some(x=>x.avatar===c.avatar&&x.name===c.name);
     if(avatars.some(id=>!report.characters.some(c=>c.avatar===id&&sameRole(c))))throw Error('角色列表有变化，请重新选择。');
     const candidates=avatars.length?stockPlan(report,avatars).possible:report.rows.filter(r=>r.eligible);
     for(const name of names){
       const before=initial.rows.find(r=>r.name===name),now=candidates.find(r=>r.name===name);
-      if((!avatars.length&&!before?.eligible)||!now||!now.signature||before?.signature!==now.signature||JSON.stringify([...now.references].sort())!==JSON.stringify([...before.references].sort()))
+      if((!avatars.length&&!before?.eligible)||!now||!now.signature||before?.signature!==now.signature||(!report.manual&&JSON.stringify([...now.references].sort())!==JSON.stringify([...before.references].sort())))
         throw Error('《'+name+'》的内容或绑定有变化，请重新核查。');
     }
   }
@@ -5392,12 +5488,25 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       throw Error('《'+name+'》的内容已变化或无法读取。');
     return data;
   }
+  // Native deleteWorldInfo schedules a character save when its hidden
+  // editor still points to this book. That can recreate a deleted PNG.
+  function clearStaleBookField(doc,removed,books,context){
+    if(!doc||context.menuType==='create')return false;
+    const avatar=doc.getElementById('avatar_url_pole')?.value;
+    const field=doc.getElementById('character_world');
+    if(!field||field.form?.getAttribute('actiontype')==='createcharacter')return false;
+    const deleted=!!avatar&&removed.includes(avatar);
+    if(!deleted&&(context.characterId!=null||(avatar&&context.characters.some(c=>c?.avatar===avatar))))return false;
+    if(deleted||books.includes(field.value))field.value='';
+    return deleted;
+  }
   async function stockDeleteOne(name,data,guard=()=>{}){
     const host=await loadRoleWorlds();
     if(!host?.deleteWorldInfo)throw Error('酒馆没有提供删除世界书的接口。');
     if(!worldBookNames().includes(name)||JSON.stringify(await stockRead(name))!==JSON.stringify(data))
       throw Error('《'+name+'》刚刚有变化，已停止。');
     guard();
+    if(typeof D!=='undefined')clearStaleBookField(D,[],[name],ctx());
     if(!await host.deleteWorldInfo(name)||worldBookNames().includes(name))throw Error('未确认《'+name+'》已删除，请刷新后核对。');
   }
   async function stockExecute(sheet,initial,avatars,names){
@@ -5412,13 +5521,14 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       if(names.length&&typeof w?.deleteWorldInfo!=='function')throw Error('当前酒馆不支持删除世界书。');
       const account=ctx().extensionSettings;
       const guard=()=>{if(!sheet.visible()||ctx().extensionSettings!==account||host.isChatSaving||host.is_send_press||ctx().streamingProcessor)throw Error('账户、页面或聊天状态已变更，操作已停止。');};
-      const before=await stockScan(sheet,names);guard();stockValidate(before,initial,avatars,names);
+      const rescan=()=>stockScan(sheet,names,initial.manual,avatars.length?avatars:null);
+      const before=await rescan();guard();stockValidate(before,initial,avatars,names);
       const copies=[];
       for(const name of names)copies.push({name,data:await stockRead(name,before.rows.find(r=>r.name===name).signature)});
       guard();
       const saved=await stockEngine.createBackups(ctx(),{avatars,worlds:copies,progress:sheet.progress});guard();
       if(saved.length!==avatars.length+names.length)throw Error('备份数量不符，操作已停止。');
-      stockValidate(await stockScan(sheet,names),initial,avatars,names);guard();
+      stockValidate(await rescan(),initial,avatars,names);guard();
       if(avatars.length){
         sheet.progress('正在移除角色，保留聊天存档…');
         // The native boolean means at least one succeeded, so verify each avatar afterward.
@@ -5430,9 +5540,16 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
           if(left.some(c=>c.avatar===id))missed.push(id);
           else done.push('角色 · '+id);
         }
+        const removed=avatars.filter(id=>!missed.includes(id));
+        const doc=sheet.layer?.ownerDocument;
+        if(removed.length&&ctx().extensionSettings===account&&clearStaleBookField(doc,removed,names,ctx())&&host.saveCharacterDebounced){
+          const utils=await import('/scripts/utils.js').catch(()=>null);
+          if(removed.includes(doc.getElementById('avatar_url_pole')?.value)&&ctx().extensionSettings===account)
+            utils?.cancelDebounce?.(host.saveCharacterDebounced);
+        }
         if(missed.length)throw Error('以下角色仍在，未继续删除世界书。'+missed.join('、'));
         if(names.length){
-          const after=await stockScan(sheet,names);guard();
+          const after=await stockScan(sheet,names,true);guard();
           if(!after.complete||names.some(name=>!after.rows.some(r=>r.name===name&&r.eligible)))
             throw Error('角色已处理，但仍有绑定或未查全的项目。已保留世界书。');
         }
@@ -5440,7 +5557,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       for(const [index,{name,data}] of copies.entries()){
         if(index){
           // Re-check bindings after the host events from each preceding deletion.
-          const fresh=await stockScan(sheet,[name]);
+          const fresh=await stockScan(sheet,[name],initial.manual);
           if(!fresh.complete||!fresh.rows.some(r=>r.name===name&&r.eligible))throw Error('《'+name+'》出现新绑定或未查全，剩余项目已保留。');
         }
         guard();
@@ -5464,34 +5581,37 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   }
   function stockConfirm(sheet,report,avatars,names,back){
     if(!avatars.length&&!names.length)return;
-    sheet.setTitle('确认删除');
-    const warning=avatars.length?'<p>将退出当前聊天。保留所有聊天文件，删卡后无法从原角色入口打开。备份只含卡片和书，插件设置、标签和附件关联可能随删卡清除。</p>':'';
+    const roles=avatars.length>0;
+    sheet.setTitle(roles?'删除角色':'删除世界书');
     const groups=report.groups.filter(g=>g.members.some(m=>avatars.includes(m))).map(g=>g.name);
-    const details=names.length===1&&!avatars.length?stockRow(report.rows.find(r=>r.name===names[0]),0,false):'';
-    sheet.draw(warning+(groups.length?'<p class="lj-stock-risk">以下群聊将缺少成员</p>'+stockList(groups):'')+
-      (avatars.length?'<strong>角色卡 · '+avatars.length+' 张</strong>'+stockList(avatars):'')+
-      (names.length?'<strong>世界书 · '+names.length+' 本</strong>'+(details||stockList(names))+'<p>独立导入的书和旧角色留下的聊天文件也可能用到这些书，请核对书名。</p>':'')+
-      '<p>先备份，验证后再删除。备份失败会停止。操作期间请勿在其他页面改动这些角色或世界书。</p>',
+    const rows=new Map(report.rows.map(r=>[r.name,r]));
+    const selected=names.map(n=>rows.get(n));
+    const protectedBooks=roles?stockPlan(report,avatars).kept:[];
+    const affected=selected.filter(r=>r.caution).map(r=>{
+      const other=r.refs.filter(x=>!['primary','story','extra'].includes(x.type)).map(x=>x.label);
+      return r.name+' · '+[...other,...r.hints].join('、');
+    });
+    const warning=roles?'<p>保留聊天文件。删除角色后，原来的聊天入口会消失。</p>':'';
+    const kept=protectedBooks.length?'<details><summary>保留 '+protectedBooks.length+' 本共用或无法读取的书</summary>'+stockList(protectedBooks.map(r=>r.name))+'</details>':'';
+    sheet.draw((roles?'<strong>删除 '+avatars.length+' 张角色卡</strong>'+stockList(avatars):'')+
+      (names.length?'<strong>'+(roles?'同时删除 ':'删除 ')+names.length+' 本世界书</strong>'+stockList(names):'')+
+      (roles&&!report.complete?'<p>未能查清角色绑定，这次只删角色，保留世界书。</p>':kept)+
+      (affected.length?'<p class="lj-stock-risk">以下世界书还有其他使用记录，删除后这些地方将无法使用它们。</p>'+stockList(affected):'')+
+      (groups.length?'<p class="lj-stock-risk">这些群聊将缺少成员</p>'+stockList(groups):'')+warning+
+      (names.length?'<small>历史存档或脚本可能也在用这些书。删除前会自动备份。</small>':'<small>删除前会自动备份角色卡。</small>'),
       stockButton('cancel','取消')+stockButton('confirm','备份并删除','lj-stock-danger'));
     sheet.body.querySelector('[data-stock="cancel"]').onclick=back;
     sheet.body.querySelector('[data-stock="confirm"]').onclick=()=>stockExecute(sheet,report,avatars,names);
   }
-  function stockPickRoles(sheet,report,avatars,goBack){
-    sheet.setTitle('核对关联世界书');
-    const plan=stockPlan(report,avatars), chosen=new Set(plan.suggested);
-    const paint=()=>{
-      sheet.setTitle('核对关联世界书');
-      sheet.draw(`<strong>将移除 ${avatars.length} 张角色卡，保留聊天</strong>${stockList(avatars)}${stockNotes(report)}
-      <h3>同时删除的世界书</h3><p>默认勾选只绑定到这张卡的主书。取消勾选就会保留。</p>
-      ${plan.possible.map((r,i)=>stockRow(r,i,true,chosen.has(r))).join('')||'<small>没有符合条件的书。</small>'}
-      ${plan.kept.length?'<h3>以下世界书会保留</h3>'+plan.kept.map(r=>stockRow(r,0,false)).join(''):''}`,
-      stockButton('cancel','取消')+stockButton('review','核对清单','lj-primary'));
-      sheet.body.querySelectorAll('[data-key]').forEach(el=>el.onchange=()=>{const r=plan.possible[el.dataset.key];el.checked?chosen.add(r):chosen.delete(r);});
-      sheet.body.querySelector('[data-stock="cancel"]').onclick=goBack;
-      sheet.body.querySelector('[data-stock="review"]').onclick=()=>stockConfirm(sheet,report,avatars,[...chosen].map(r=>r.name),paint);
-    };paint();
+  async function stockPickRoles(sheet,avatars,goBack){
+    try {
+      sheet.progress('正在读取角色关联的世界书…');
+      const report=await stockScan(sheet,null,true,avatars);
+      if(avatars.some(id=>!report.characters.some(c=>c.avatar===id)))throw Error('角色列表已变化，请刷新后重试。');
+      stockConfirm(sheet,report,avatars,stockPlan(report,avatars).possible.map(r=>r.name),goBack);
+    }catch(error){stockFailure(sheet,error);}
   }
-  // A phone inventory can only add protection. It never enables or selects a book.
+  // An optional offline inventory adds warnings and excludes flagged books from select-all.
   function stockPhoneGuard(report,file){
     if(!report.complete||file?.format!=='js-world-protect-1'||!Array.isArray(file.books)||file.books.length!==report.rows.length)
       throw Error('清单不完整或书目不同，请重新生成清单。');
@@ -5501,24 +5621,25 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       return !b||typeof b.keep!=='boolean'||!r.signature||r.signature!==b.signature;
     }))throw Error('清单与当前书目或内容不一致，请在当前账号重新核查。');
     const rows=report.rows.map(r=>(!r.eligible||!byName.get(r.name).keep)?r:
-      {...r,eligible:false,persistent:true,status:'protected',hints:[...r.hints,'手机核查发现关联']});
+      {...r,caution:true,status:'review',hints:[...r.hints,'手机核查发现关联']});
     return {...report,rows,phoneChecked:true};
   }
   function stockPicker(sheet,report,roles){
     const all=roles?report.characters:report.rows.slice().sort((a,b)=>Number(b.eligible)-Number(a.eligible)||Number(b.status==='historical')-Number(a.status==='historical'));
     const selectedKeys=new Set(),id=r=>roles?r.avatar:r.name;
     const selectable=r=>roles||r.eligible;
+    const pickable=r=>selectable(r)&&!r.caution;
     const available=all.filter(selectable).length;
     const unit=roles?'张':'本';
     let query='',filter=roles||!available?'all':'available';
     function paint(){
-      const hint=roles?'请选择要删除的角色。下一步可核对关联世界书。':'未发现绑定的书也可能是你单独导入的。删除前请核对旧存档，拿不准的先保留。';
-      const filters=roles?'':`<select data-filter aria-label="筛选世界书"><option value="available">可核对 (${available})</option><option value="kept">保留 (${all.length-available})</option><option value="all">全部 (${all.length})</option></select>`;
+      const hint=roles?'选中的角色和它们的专属世界书会一起删除。其他角色还在用的书会保留。':'未绑定角色的书可以删除。「选中本页」会跳过有其他使用记录的书，你可以单独勾选。';
+      const filters=roles?'':`<select data-filter aria-label="筛选世界书"><option value="available">未绑定角色 (${available})</option><option value="kept">保留 (${all.length-available})</option><option value="all">全部 (${all.length})</option></select>`;
       sheet.setTitle(roles?'批量管理角色':'检查未关联世界书');
-      const phone=roles||!report.complete?'':report.phoneChecked?'<p class="lj-stock-verified">已合并手机清单，本次检查额外保护 '+report.rows.filter(r=>r.hints.includes('手机核查发现关联')).length+' 本</p>':
-        '<details><summary>核对手机里的旧存档</summary><p>如你已用手机核查工具生成保护清单，可在这里载入。它只会增加保留项，不会自动勾选或删除。</p>'+stockButton('protect','载入保护清单')+'</details>';
-      sheet.draw(`<p>${hint}</p>`+phone+stockNotes(report)+'<div data-results></div>',
-        stockButton('none','清空选择')+stockButton('next','核对清单','lj-primary'),
+      const phone=roles||!report.complete?'':report.phoneChecked?'<p class="lj-stock-verified">已合并手机清单，需单独勾选 '+report.rows.filter(r=>r.hints.includes('手机核查发现关联')).length+' 本</p>':
+        '<details><summary>核对手机里的旧存档</summary><p>如你已用手机核查工具生成保护清单，可在这里载入。它会标记可能仍在使用的书，不会自动勾选或删除。</p>'+stockButton('protect','载入保护清单')+'</details>';
+      sheet.draw(`<p>${hint}</p>`+phone+(roles?'':stockNotes(report))+'<div data-results></div>',
+        stockButton('none','清空选择')+stockButton('next','删除所选','lj-stock-danger'),
         `<input type="search" data-search placeholder="搜索${roles?'角色':'书名或关联'}" aria-label="搜索${roles?'角色':'世界书'}">${filters}
         <div class="lj-stock-meter"><span aria-live="polite"></span>${stockButton('all','选中本页')}</div>`);
       const get=k=>sheet.body.querySelector(k),box=get('[data-results]'),input=get('[data-search]'),select=get('[data-filter]');
@@ -5536,7 +5657,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
         get('.lj-stock-meter span').textContent='共 '+visible.length+unit+' · 已选 '+selectedKeys.size+unit+(shown<selectedKeys.size?'（含筛选外 '+(selectedKeys.size-shown)+unit+'）':'');
         next.disabled=!selectedKeys.size;
         clear.disabled=!selectedKeys.size;
-        pick.disabled=!visible.some(r=>selectable(r)&&!selectedKeys.has(id(r)));
+        pick.disabled=!visible.some(r=>pickable(r)&&!selectedKeys.has(id(r)));
       };
       const refresh=()=>{
         const term=query.trim().toLocaleLowerCase();
@@ -5557,11 +5678,11 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
         const row=visible[el.dataset.key];if(!row||!selectable(row))return;
         el.checked?selectedKeys.add(id(row)):selectedKeys.delete(id(row));status();
       };
-      pick.onclick=()=>{for(const row of visible)if(selectable(row))selectedKeys.add(id(row));refresh();};
+      pick.onclick=()=>{for(const row of visible)if(pickable(row))selectedKeys.add(id(row));refresh();};
       clear.onclick=()=>{selectedKeys.clear();refresh();};
       next.onclick=()=>{
         if(!selectedKeys.size)return;
-        if(roles)stockPickRoles(sheet,report,[...selectedKeys],paint);
+        if(roles)return stockPickRoles(sheet,[...selectedKeys],paint);
         else stockConfirm(sheet,report,[],[...selectedKeys],paint);
       };
       refresh();
@@ -5634,17 +5755,21 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     try{
       if(mode==='duplicate')return stockCopyForm(sheet,name,false);
       sheet.progress('只读检查中，尚未改动任何数据…');
-      const report=await stockScan(sheet,mode==='role'||mode==='roles'||mode==='scan'?null:[name]);
-      if(mode==='roles'||mode==='scan')return stockPicker(sheet,report,mode==='roles');
-      if(mode==='role'){
-        if(!report.characters.some(c=>c.avatar===name))throw Error('没有找到这张角色卡，请刷新后重试。');
-        return stockPickRoles(sheet,report,[name],sheet.close);
+      if(mode==='role')return stockPickRoles(sheet,[name],sheet.close);
+      if(mode==='roles'){
+        const characters=ctx().characters.filter(c=>c?.avatar).map(c=>({avatar:c.avatar,name:c.name||c.avatar}));
+        return stockPicker(sheet,{characters,issues:[],limitations:[]},true);
       }
+      const report=await stockScan(sheet,mode==='scan'?null:[name],mode==='delete'||mode==='scan');
+      if(mode==='scan')return stockPicker(sheet,report,false);
       const row=report.rows.find(r=>r.name===name);
       if(!row)throw Error('这本书已不在列表里，请刷新后重试。');
       if(!row.eligible){
-        sheet.setTitle('已保留这本书');
-        sheet.draw(stockRow(row,0,false)+'<p>请先核对上面的关联，在对应的角色、存档、面具或全局设置里解除绑定。需要保留原绑定时可直接复制。</p>'+stockNotes(report),
+        const bound=row.avatars.length>0;
+        sheet.setTitle(bound?'角色正在使用这本书':'已保留这本书');
+        const reason=bound?'请先解除上面角色的绑定，或在删除角色时一起删除这本书。':
+          mode==='rename'?'改名前请先解除关联，或使用「复制」保留原书。':'暂时无法确认角色绑定或备份这本书。请刷新后重试。';
+        sheet.draw(stockRow(row,0,false)+'<p>'+reason+'</p>'+stockNotes(report),
           stockButton('exit','知道了','lj-primary'));
         sheet.body.querySelector('button[data-stock="exit"]').onclick=sheet.close;
         return;
