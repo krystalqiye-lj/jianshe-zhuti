@@ -63,8 +63,8 @@ test('old standalone workspace checks its app slot before rendering, without dis
     let slot=null;
     const D={body:{append(el){slot=el;}},createElement(){return {setAttribute(){},remove(){slot=null;}};}};
     const events={once(type,fn){this[type]=fn;}};
-    const release=Function('D','ctx','KEY','extensionNames','eventSource','event_types','$',
-        guard+';return releaseWorkspaceSlot;')(D,()=>({extensionSettings:settings}),'lanjiu_lumeow_ui',[name],events,{APP_INITIALIZED:'init'},()=>slot);
+    const release=Function('D','ctx','KEY','extensionHost','eventSource','event_types','$',
+        guard+';return releaseWorkspaceSlot;')(D,()=>({extensionSettings:settings}),'lanjiu_lumeow_ui',{extensionNames:[name]},events,{APP_INITIALIZED:'init'},()=>slot);
     events.init();
     assert.equal(slot.id,'ts-app');
     assert.equal(slot.hidden,true);

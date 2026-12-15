@@ -1,11 +1,11 @@
 {
   "display_name": "建设主题",
-  "loading_order": 1000,
+  "loading_order": 80,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "author": "建设主题",
-  "version": "0.4.34",
+  "version": "0.4.35",
   "homePage": "https://github.com/krystalqiye-lj/jianshe-zhuti",
   "minimum_client_version": "1.12.14",
   "hooks": {

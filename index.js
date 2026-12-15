@@ -1,6 +1,6 @@
 import { installPageSound } from './page-sound.js';
 import { eventSource, event_types, getOneCharacter } from '/script.js';
-import { extensionNames } from '/scripts/extensions.js';
+import * as extensionHost from '/scripts/extensions.js';
 import { world_names } from '/scripts/world-info.js';
 
 function worldBookNames() {
@@ -11,13 +11,65 @@ const themeExtensionId = 'third-party/' + decodeURIComponent(new URL('.', import
 
 // Keep the settings and chat metadata used by the earlier script.
 const themeSettingsKey = 'lanjiu_lumeow_ui';
+// Only known full-page interfaces own the same chat. Card HTML, regular
+// expressions, widgets, and ordinary extensions are never candidates.
+const themeKinds = new Map([
+  ['third-party/xingjian-cabin', 'xingjian'],
+  ['third-party/forest-tavern', 'forest'],
+  ['third-party/tavern-search-workspace', 'search'],
+  ['third-party/lanjiu-start', 'search'],
+]);
+const installedThisPage = new Set();
+function recognizeTheme(id, manifest) {
+  if (!id?.startsWith('third-party/') || id === themeExtensionId) return false;
+  if (themeKinds.has(id)) return true;
+  // Manual installs can have a different directory. Match declared interface
+  // metadata, never partial directory names or the contents of a message.
+  if (!manifest) {
+    try { manifest = extensionHost.getExtensionManifest?.(id); }
+    catch { return false; }
+  }
+  const scene = manifest?.scenic_theme?.id;
+  if (['xingjian','forest'].includes(scene) && manifest.js === 'index.js') themeKinds.set(id,scene);
+  if (manifest?.js === 'workspace.js' && manifest.display_name === '酒馆搜索 · 日夜工作台') themeKinds.set(id,'search');
+  return themeKinds.has(id);
+}
+
+function installedThemeIds() {
+  return [...new Set([...extensionHost.extensionNames, ...installedThisPage])].filter(id=>recognizeTheme(id));
+}
+
+function pauseOtherThemes(settings, ids) {
+  const saved = settings?.[themeSettingsKey];
+  if (!saved?.enabled || settings.disabledExtensions?.includes(themeExtensionId)) return false;
+  const disabled = new Set(settings.disabledExtensions || []);
+  let changed = false;
+  for (const id of ids) {
+    if (!themeKinds.has(id) || id === themeExtensionId) continue;
+    // A previous pause must not overwrite either the pre-upgrade preference
+    // or the user's explicit choice in the extension manager.
+    saved.originalThemes ??= {};
+    if (typeof saved.originalThemes[id] !== 'boolean') {
+      saved.originalThemes[id] = !disabled.has(id);
+      changed = true;
+    }
+    if (!disabled.has(id)) {
+      disabled.add(id);
+      changed = true;
+    }
+  }
+  if (changed) settings.disabledExtensions = [...disabled];
+  return changed;
+}
+
 export function releaseThemeSettings() {
   const settings = window.SillyTavern?.getContext()?.extensionSettings;
   const saved = settings?.[themeSettingsKey];
-  if (!saved) return;
+  if (!saved?.enabled) return;
   const disabled = new Set(settings.disabledExtensions || []);
-  for (const [id, enabled] of Object.entries(saved.originalThemes || {})) {
-    if (!extensionNames.includes(id)) continue;
+  for (const id of installedThemeIds()) {
+    const enabled = saved.originalThemes?.[id];
+    if (typeof enabled !== 'boolean') continue;
     if (enabled) disabled.delete(id);
     else disabled.add(id);
   }
@@ -28,7 +80,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-    const VERSION = '0.4.34';
+  const VERSION = '0.4.35';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -50,7 +102,6 @@ export function releaseThemeSettings() {
   const D = W.document;
 
   const KEY = themeSettingsKey;
-  const THEME_IDS = ['third-party/xingjian-cabin', 'third-party/forest-tavern'];
   const paths = {
     search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     home:'<path d="m3 10 9-7 9 7v10H4V10"/><path d="M9 20v-7h6v7"/>',
@@ -983,10 +1034,45 @@ export function releaseThemeSettings() {
   }
   function installedExtensions(){
     if(!extensionCatalog&&!extensionLoad)extensionLoad=loadExtensionCatalog();
-    const disabled=ctx().extensionSettings.disabledExtensions||[];
-    return `<section class="lj-form-section"><div class="lj-row lj-space"><h2>我的扩展</h2><button class="lj-primary" data-action="extension-install">安装扩展</button></div><p class="lj-muted lj-small">修改启用状态后刷新页面生效。原主题文件保留。</p><div class="lj-extension-grid">${(extensionCatalog||[]).map(item=>`<article class="lj-extension-card"><div class="lj-resource-icon">${icon('preset')}</div><h3>${escapeHtml(translatedLabel(item.display_name||item.name))}</h3><p class="lj-muted lj-small">${escapeHtml(item.version||'')} ${escapeHtml(item.author||'')}</p><div class="lj-row lj-space"><span class="lj-muted lj-small">${THEME_IDS.includes(item.name)?'原主题已保留':'启用'}</span>${THEME_IDS.includes(item.name)?'<button class="lj-soft" data-action="restore-theme">切回原主题</button>':`<label class="lj-switch"><input type="checkbox" data-extension-toggle="${escapeHtml(item.name)}" aria-label="启用 ${escapeHtml(translatedLabel(item.display_name||item.name))}" ${disabled.includes(item.name)?'':'checked'}><span></span></label>`}</div><div class="lj-form-actions">${item.name.startsWith('third-party/')?`<button class="lj-soft" data-action="extension-update" data-name="${escapeHtml(item.name)}">检查更新</button>`:''}</div></article>`).join('')||'<p class="lj-muted">正在读取已安装扩展…</p>'}</div></section>`;
+    const settings=ctx().extensionSettings, disabled=settings.disabledExtensions||[];
+    const saved=settings[KEY];
+    const cards=(extensionCatalog||[]).map(item=>{
+      const managed=saved?.enabled && recognizeTheme(item.name,item);
+      const checked=(managed ? saved.originalThemes?.[item.name] : undefined) ?? !disabled.includes(item.name);
+      const label=managed?'切回后启用':'启用';
+      const title=escapeHtml(translatedLabel(item.display_name||item.name));
+      const name=escapeHtml(item.name);
+      return `<article class="lj-extension-card">
+        <div class="lj-resource-icon">${icon('preset')}</div><h3>${title}</h3>
+        <p class="lj-muted lj-small">${escapeHtml(item.version||'')} ${escapeHtml(item.author||'')}</p>
+        ${managed?'<p class="lj-muted lj-small">使用建设主题时已暂停。关掉下方开关，切回原主题后也会保持关闭。</p>':''}
+        <div class="lj-row lj-space"><span class="lj-muted lj-small">${label}</span>
+          <label class="lj-switch"><input type="checkbox" data-extension-toggle="${name}" aria-label="${label} ${title}" ${checked?'checked':''}><span></span></label>
+        </div>
+        ${item.name.startsWith('third-party/')?`<div class="lj-form-actions"><button class="lj-soft" data-action="extension-update" data-name="${name}">检查更新</button></div>`:''}
+      </article>`;
+    }).join('');
+    return `<section class="lj-form-section"><div class="lj-row lj-space"><h2>我的扩展</h2><button class="lj-primary" data-action="extension-install">安装扩展</button></div><p class="lj-muted lj-small">修改启用状态后刷新页面生效。</p><div class="lj-extension-grid">${cards||'<p class="lj-muted">正在读取已安装扩展…</p>'}</div></section>`;
   }
-  async function loadExtensionCatalog(){try{const response=await W.fetch('/api/extensions/discover');if(!response.ok)throw Error(response.status);const discovered=await response.json();extensionCatalog=await Promise.all(discovered.map(async item=>{try{const res=await W.fetch(`/scripts/extensions/${item.name}/manifest.json`);if(!res.ok)return item;return {...await res.json(),...item};}catch(_){return item;}}));refreshWorkspaceFields();}catch(error){extensionCatalog=[];toast('扩展列表读取失败：'+error.message);}finally{extensionLoad=null;}}
+  async function loadExtensionCatalog(){
+    try{
+      const response=await W.fetch('/api/extensions/discover');
+      if(!response.ok)throw Error(response.status);
+      const discovered=await response.json();
+      extensionCatalog=await Promise.all(discovered.map(async item=>{
+        try{
+          const res=await W.fetch(`/scripts/extensions/${item.name}/manifest.json`);
+          if(!res.ok)return item;
+          return {...await res.json(),...item};
+        }catch(_){return item;}
+      }));
+      rememberInstalledThemes(extensionCatalog.filter(item=>recognizeTheme(item.name,item)).map(item=>item.name));
+      refreshWorkspaceFields();
+    }catch(error){
+      extensionCatalog=[];
+      toast('扩展列表读取失败：'+error.message);
+    }finally{extensionLoad=null;}
+  }
   function extensionInstallModal(){modal('安装扩展',`<label>扩展仓库地址</label><input id="lj-extension-url" placeholder="https://github.com/作者/仓库"><p class="lj-muted lj-small">安装到当前用户。安装完成后刷新页面。</p><div class="lj-form-actions"><button class="lj-primary" data-action="extension-install-submit">安装</button></div>`,'560px');}
   function globalBookChoices(){
     const source=$('#world_info');
@@ -5791,7 +5877,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
 
   function settingsPage() {
     const panels=[['api','link','模型连接','连接配置、模型和服务商'],['personas','user','人设面具','头像、人设和绑定'],['users','sun','界面与阅读','字号、字体、阅读与聊天偏好'],['backgrounds','image','背景库','全局背景与聊天背景'],['extensions','preset','扩展管理','正则、摘要、快捷回复和已安装扩展'],['format','edit','发给模型的消息格式','设置聊天记录和指令的排列方式']];
-    return title('个人设置')+`<div class="lj-settings-grid lj-personal-resources">${[['creator','user','我的角色','创建和管理你的全部角色'],['worlds','book','世界书库','按角色绑定的世界设定'],['presets','preset','预设库','编辑提示词、开关和生成参数']].map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="route" data-page="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:28px">偏好与工具</h2><div class="lj-settings-grid">${panels.map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="native" data-panel="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:32px">数据与主题</h2><div class="lj-settings-grid"><button class="lj-setting-card" data-action="backup">${icon('download')}<span><strong>下载备份</strong><small>下载用户数据或主题源文件</small></span></button><button class="lj-setting-card" data-action="restore-theme">${icon('leaf')}<span><strong>切回原主题</strong><small>恢复改造前主题的启用状态</small></span></button></div><p class="lj-muted lj-small" style="margin-top:24px">建设主题 ${VERSION}。你的私人故事空间。</p>`;
+    return title('个人设置')+`<div class="lj-settings-grid lj-personal-resources">${[['creator','user','我的角色','创建和管理你的全部角色'],['worlds','book','世界书库','按角色绑定的世界设定'],['presets','preset','预设库','编辑提示词、开关和生成参数']].map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="route" data-page="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:28px">偏好与工具</h2><div class="lj-settings-grid">${panels.map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="native" data-panel="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:32px">数据与主题</h2><div class="lj-settings-grid"><button class="lj-setting-card" data-action="backup">${icon('download')}<span><strong>下载备份</strong><small>下载用户数据或主题源文件</small></span></button><button class="lj-setting-card" data-action="restore-theme">${icon('leaf')}<span><strong>切回原主题</strong><small>按扩展管理里的选择恢复其他主题</small></span></button></div><p class="lj-muted lj-small" style="margin-top:24px">建设主题 ${VERSION}。你的私人故事空间。</p>`;
   }
   function usagePage() {
     const stats=Object.values(preferences().stats);
@@ -6432,10 +6518,8 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   }
   function notesModal() {const c=selected();if(!c)return;modal('角色私有备注',`<textarea id="lj-notes-content" aria-label="角色备注">${escapeHtml(preferences().notes[c.avatar] || '')}</textarea><p class="lj-muted lj-small">备注只用于你自己查看，不发送给模型。</p><button class="lj-primary" data-action="save-notes">保存备注</button>`);}
   async function applyPreset(name,openSettings=false) {const manager=ctx().getPresetManager?.();const value=manager?.findPreset(name);if(value===undefined||value===null){toast('没有找到此预设');return;}if(manager.getSelectedPresetName()!==name)await manager.selectPreset(value);if(openSettings)openNative('generation');else{render();toast('已应用 '+name);}}
-  function installedThemeIds(){return THEME_IDS.filter(id=>extensionNames.includes(id));}
-  // The standalone 1.0.0 build checks #ts-app before installing its styles,
-  // chat handlers and routing. Reserve its single-instance slot during startup
-  // only. Do not remove a running app or change anyone's enabled extensions.
+  // Fallback for hosts that started loading the standalone 1.0.0 script
+  // before checking the disabled list. Only remove our own placeholder.
   let workspaceSlot;
   function releaseWorkspaceSlot(){
     workspaceSlot?.remove();
@@ -6444,7 +6528,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   function reserveWorkspaceSlot(){
     const settings=ctx()?.extensionSettings;
     if(!settings?.[KEY]?.enabled || $('#ts-app'))return;
-    const active=extensionNames.some(id=>/\/(?:tavern-search-workspace|lanjiu-start)$/i.test(id) &&
+    const active=extensionHost.extensionNames.some(id=>/\/(?:tavern-search-workspace|lanjiu-start)$/i.test(id) &&
       !settings.disabledExtensions?.includes(id));
     if(!active)return;
     workspaceSlot=D.createElement('div');
@@ -6586,26 +6670,23 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
   }
 
   async function activate() {
-    const p=preferences(),disabled=ctx().extensionSettings.disabledExtensions || [];
-    const installed=installedThemeIds();
-    const previousThemes=p.originalThemes;
-    p.originalThemes=Object.fromEntries(installed.map(id=>[id,!disabled.includes(id)]));
-    const activeThemes=installed.filter(id=>!disabled.includes(id));
-    const previousEnabled=p.enabled;
+    const settings=ctx().extensionSettings, p=preferences();
+    const previousDisabled=settings.disabledExtensions, previousThemes=p.originalThemes;
+    const reload=installedThemeIds().some(id=>!previousDisabled?.includes(id)) || $('#ts-app');
+    p.originalThemes={};
     p.enabled=true;
-    if(activeThemes.length)ctx().extensionSettings.disabledExtensions=[...new Set([...disabled,...activeThemes])];
-    try {
+    pauseOtherThemes(settings,installedThemeIds());
+    try{
       await persistThemeSwitch();
-    } catch (error) {
-      p.enabled=previousEnabled;
-      p.originalThemes=previousThemes;
-      if(activeThemes.length)ctx().extensionSettings.disabledExtensions=ctx().extensionSettings.disabledExtensions.filter(id=>!activeThemes.includes(id));
+    }catch(error){
+      p.enabled=false;p.originalThemes=previousThemes;settings.disabledExtensions=previousDisabled;
       throw error;
     }
-    if(activeThemes.length || $('#ts-app'))W.location.reload();
+    if(reload)W.location.reload();
     else mount();
   }
   async function restoreTheme() {
+    if(!preferences().enabled)return;
     const settings=ctx().extensionSettings, p=preferences();
     const previousThemes=p.originalThemes, previousDisabled=settings.disabledExtensions;
     releaseThemeSettings();
@@ -6614,6 +6695,51 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     }
     W.location.reload();
   }
+  // A quick second toggle or an immediate return must not race a slow save.
+  let extensionWrites=Promise.resolve();
+  function saveInOrder(write){
+    const result=extensionWrites.then(write);
+    extensionWrites=result.catch(()=>{});
+    return result;
+  }
+  async function toggleInstalledExtension(input){
+    const id=input.dataset.extensionToggle, checked=input.checked;
+    input.disabled=true;
+    try{
+      await saveInOrder(()=>setInstalledExtension(id,checked));
+    }catch(error){
+      input.checked=!checked;
+      throw error;
+    }finally{input.disabled=false;}
+  }
+  async function setInstalledExtension(id,checked){
+    const settings=ctx().extensionSettings, p=preferences();
+    if(themeKinds.has(id) && p.enabled){
+      installedThisPage.add(id);
+      pauseOtherThemes(settings,[id]);
+      const before=p.originalThemes[id];
+      p.originalThemes[id]=checked;
+      try{
+        await persistThemeSwitch();
+      }catch(error){
+        p.originalThemes[id]=before;
+        throw error;
+      }
+      toast(checked?'切回原主题后会启用，当前仍暂停':'已关闭，切回原主题后也不会启用');
+      return;
+    }
+    const oldDisabled=settings.disabledExtensions, oldThemes=p.originalThemes, oldEnabled=p.enabled;
+    if(id===themeExtensionId && !checked)releaseThemeSettings();
+    const disabled=new Set(settings.disabledExtensions||[]);
+    if(checked)disabled.delete(id);else disabled.add(id);
+    settings.disabledExtensions=[...disabled];
+    try{await persistThemeSwitch();}catch(error){
+      settings.disabledExtensions=oldDisabled;p.originalThemes=oldThemes;p.enabled=oldEnabled;
+      throw error;
+    }
+    toast('启用状态已保存，刷新页面后生效');
+  }
+
   async function handleClick(event) {
     const el=event.target.closest('[data-action]');if(!el)return;
     event.stopPropagation();
@@ -6680,7 +6806,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(action==='locate-message'){portal.querySelector('.lj-modal-backdrop')?.remove();D.querySelector(`#chat .mes[mesid="${Number(el.dataset.index)}"]`)?.scrollIntoView({block:'center',behavior:'smooth'});}
       else if(action==='refresh-stats'){sessionData.clear();preferences().stats={};scheduleCounts();toast('正在从存档重新统计');render();}
       else if(action==='backup')openNative('account');
-      else if(action==='restore-theme')await restoreTheme();
+      else if(action==='restore-theme')await saveInOrder(restoreTheme);
       else if(action==='page-back')await backPage();
       else if(action==='workspace-tab'){workspaceTab=el.dataset.tab;workspaceSearch='';render();}
       else if(action==='source-action'){const source=fieldSources.get(el.dataset.source);
@@ -6708,7 +6834,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(action==='create-group'){$('#rm_button_group_chats')?.click();workspaceTab='群聊与管理';render();}
       else if(action==='character-actions')await openOriginalView('characters',el);
       else if(action==='extension-install')extensionInstallModal();
-      else if(action==='extension-install-submit'){const url=$('#lj-extension-url').value.trim();if(!url)throw Error('请填写仓库地址');await post('/api/extensions/install',{url,global:false});extensionCatalog=null;portal.querySelector('.lj-modal-backdrop')?.remove();toast('扩展已安装，请刷新页面');refreshWorkspaceFields();}
+      else if(action==='extension-install-submit'){const url=$('#lj-extension-url').value.trim();if(!url)throw Error('请填写仓库地址');const result=await post('/api/extensions/install',{url,global:false});rememberInstalledThemes(['third-party/'+result?.folderName]);extensionCatalog=null;portal.querySelector('.lj-modal-backdrop')?.remove();toast('扩展已安装，请刷新页面');refreshWorkspaceFields();}
       else if(action==='extension-update')await checkExtensionVersion(el);
       else if(action==='original-options')await openOriginalView(el.dataset.panel,el);
       else if(action==='preset-save-current'){await ctx().getPresetManager().savePreset(currentPreset(),JSON.parse(JSON.stringify(ctx().chatCompletionSettings||ctx().textCompletionSettings)));toast('当前参数与提示词已保存到预设');}
@@ -6811,6 +6937,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     portal=D.createElement('div');portal.id='lj-portal';D.body.append(portal);
     on(root,'click',handleClick);on(portal,'click',handleClick);
     setupFinder();
+    watchThemeInstalls();
     on(D,'click',event=>{if(archivePopup&&!archivePopup.el.contains(event.target)&&!archivePopup.anchor.contains(event.target))dismissArchiveMenu();},true);
     on(D,'click',e=>{
       if(!originalView && toolOrigin && route==='chat' && !e.target.closest('#lj-portal,dialog,.TH-popup,.lj-chat-command-panel') && !portal.querySelector('.lj-modal-backdrop'))toolOrigin=null;
@@ -6838,7 +6965,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(event.target.id==='lj-bg-blur'){setBackground({blur:Number(event.target.value),mode:'custom'});$('#lj-blur-value').textContent=event.target.value+'px';}
     };
     on(root,'input',handleInput);on(portal,'input',handleInput);
-    const handleChange=async event=>{try{if(event.target.hasAttribute('data-global-book'))toggleGlobalBook(event.target);else if(event.target.id==='lj-background-scope'){backgroundScope=event.target.value;backgroundModal();}else if(event.target.dataset.source)changeSource(event.target,true);else if(event.target.dataset.promptToggle)await savePromptChanges(s=>{const p=activePromptOrder(s).find(p=>p.identifier===event.target.dataset.promptToggle);if(p)p.enabled=event.target.checked;});else if(event.target.dataset.extensionToggle){const id=event.target.dataset.extensionToggle;if(id===themeExtensionId && !event.target.checked)releaseThemeSettings();const disabled=new Set(ctx().extensionSettings.disabledExtensions||[]);if(event.target.checked)disabled.delete(id);else disabled.add(id);ctx().extensionSettings.disabledExtensions=[...disabled];await persist(true);toast('启用状态已保存，刷新页面后生效');}}catch(error){toast(error.message);}};
+    const handleChange=async event=>{try{if(event.target.hasAttribute('data-global-book'))toggleGlobalBook(event.target);else if(event.target.id==='lj-background-scope'){backgroundScope=event.target.value;backgroundModal();}else if(event.target.dataset.source)changeSource(event.target,true);else if(event.target.dataset.promptToggle)await savePromptChanges(s=>{const p=activePromptOrder(s).find(p=>p.identifier===event.target.dataset.promptToggle);if(p)p.enabled=event.target.checked;});else if(event.target.dataset.extensionToggle)await toggleInstalledExtension(event.target);}catch(error){toast(error.message);}};
     on(root,'change',handleChange);on(portal,'change',handleChange);
     on(root,'keydown',event=>{if(event.key==='Enter'&&event.target.matches('[role="button"][data-action]'))event.target.click();});
     on(D,'keydown',event=>{
@@ -6891,18 +7018,99 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       console.warn('[建设主题] 读取本地聊天美化失败', error);
     }
   }
+  function rememberInstalledThemes(ids){
+    for(const id of ids)if(recognizeTheme(id))installedThisPage.add(id);
+    if(pauseOtherThemes(ctx().extensionSettings,ids))ctx().saveSettingsDebounced();
+  }
+
+  async function reloadIfThemeMounted(){
+    // Late activation or a custom load order can leave live handlers on
+    // the chat. A clean reload is safer than tearing down another UI's DOM.
+    const key='jianshe.themeReload';
+    const kinds=new Set(installedThemeIds().map(id=>themeKinds.get(id)));
+    const mounted=(kinds.has('xingjian') && D.querySelector('body > #xingjian-cabin-host')?.shadowRoot)
+      || (kinds.has('forest') && D.querySelector('body > iframe#forest-tavern-frame'))
+      || (kinds.has('search') && D.querySelector('body > #ts-app:not([data-lj-reserved])'));
+    if(!mounted){
+      try{W.sessionStorage.removeItem(key);}catch{}
+      return false;
+    }
+    try{
+      if(W.sessionStorage.getItem(key))throw Error('请在酒馆扩展管理里关闭另一个界面主题，再刷新页面。');
+      await persistThemeSwitch();
+      W.sessionStorage.setItem(key,'1');
+      W.location.reload();
+    }catch(error){
+      W.toastr?.error('未能自动切换主题。'+error.message);
+    }
+    return true;
+  }
+
+  function watchThemeInstalls(){
+    // Native installs rediscover extensions without a page reload. Pause
+    // new themes before that scan and recheck after legacy install events.
+    const listen=(type,fn)=>{
+      if(!type)return;
+      eventSource.on(type,fn);
+      listeners.push(()=>eventSource.removeListener(type,fn));
+    };
+    // The native manager can enable an extension without immediately
+    // reloading. Keep it paused even if another extension scan follows.
+    listen(event_types.SETTINGS_UPDATED,()=>{
+      const settings=ctx().extensionSettings;
+      if(!settings[themeSettingsKey]?.enabled)return;
+      const unpaused=[...themeKinds.keys()].filter(id=>!settings.disabledExtensions?.includes(id)
+        && (extensionHost.extensionNames.includes(id) || installedThisPage.has(id)));
+      if(unpaused.length && pauseOtherThemes(settings,unpaused))ctx().saveSettingsDebounced();
+    });
+    listen(event_types.EXTENSIONS_FIRST_LOAD,async()=>{
+      if(!preferences().enabled)return;
+      try{
+        const res=await W.fetch('/api/extensions/discover',{cache:'no-store',signal:W.AbortSignal?.timeout?.(4000)});
+        if(!res.ok)return;
+        const ids=(await res.json()).map(item=>item.name);
+        // Newly installed folders do not yet appear in the host's manifest cache.
+        await Promise.all(ids.filter(id=>id.startsWith('third-party/') && !extensionHost.extensionNames.includes(id) && !themeKinds.has(id))
+          .map(async id=>{
+            try{
+              const response=await W.fetch('/scripts/extensions/third-party/'+encodeURIComponent(id.slice('third-party/'.length))+'/manifest.json',
+                {signal:W.AbortSignal?.timeout?.(3000)});
+              if(response.ok)recognizeTheme(id,await response.json());
+            }catch{/* The post-install event retries with the host's own manifest. */}
+          }));
+        rememberInstalledThemes(ids);
+      }catch(error){console.warn('[建设主题] 将在安装后重新检查主题',error);}
+    });
+    listen(event_types.EXTENSION_SETTINGS_LOADED,async()=>{
+      if(!preferences().enabled)return;
+      extensionCatalog=null;
+      rememberInstalledThemes(extensionHost.extensionNames);
+      await reloadIfThemeMounted();
+    });
+  }
+
   async function start() {
-    // The original workspace (order 999) has now had a chance to run its guard.
+    // Registered after the standalone workspace has registered its APP_READY handler.
     W.setTimeout(releaseWorkspaceSlot,0);
     if(!ctx()?.extensionSettings){W.setTimeout(start,600);return;}
-    if(W.__LANJIU_LUMEOW_UI__)return;
+    if(W.__LANJIU_LUMEOW_UI__ || ctx().extensionSettings.disabledExtensions?.includes(themeExtensionId))return;
     W.__LANJIU_LUMEOW_UI__={version:VERSION,cleanup};
     await loadLocalCharacterAppearances();
-    if(preferences().enabled)mount();
+    if(preferences().enabled){
+      const changed=pauseOtherThemes(ctx().extensionSettings,installedThemeIds());
+      if(await reloadIfThemeMounted())return;
+      if(pausedAtLoad || changed)ctx().saveSettingsDebounced();
+      mount();
+    }
     else removeThemeSwitch = installThemeSwitch();
     frame.addEventListener('pagehide',cleanup,{once:true});
   }
-  eventSource.once(event_types.APP_READY,()=>start().catch(error=>{
+  // At order 80 we can stop the competing UI before the host loads its JS
+  // and CSS (orders 90 and 100). Defer writing until the host is ready.
+  const pausedAtLoad=pauseOtherThemes(ctx()?.extensionSettings,installedThemeIds());
+  const registerStart=()=>eventSource.once(event_types.APP_READY,()=>start().catch(error=>{
     console.error('[建设主题] 启动失败',error);cleanup();
   }));
+  if(event_types.APP_INITIALIZED)eventSource.once(event_types.APP_INITIALIZED,registerStart);
+  else registerStart();
 })(typeof window === 'undefined' ? null : window);
