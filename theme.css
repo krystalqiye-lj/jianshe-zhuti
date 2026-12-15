@@ -1131,3 +1131,127 @@ body.lj-active.lj-chat-mufy #chat :is(.lj-script-peek, .lj-generation-wait).lj-w
   letter-spacing: normal;
   text-shadow: none;
 }
+
+
+/* Resource management. Avoid selecting anything inside messages and card frames. */
+#lj-root .lj-stock-tools,#lj-portal .lj-stock-tools{display:flex;gap:9px;align-items:center;flex-wrap:wrap;min-width:0}
+#lj-root .lj-stock-tools{margin:0 0 20px}
+#lj-root .lj-stock-tools input{flex:1 1 200px;width:100%;min-width:0;max-width:480px;margin:0 auto 0 0}
+#lj-root .lj-stock-tools button{min-height:44px}
+#lj-root .lj-stock-catalog{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:14px}
+#lj-root .lj-stock-catalog article{min-width:0;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;border:1px solid var(--lj-line);border-radius:17px;background:#202024}
+#lj-root .lj-stock-heading{display:flex;align-items:center;gap:12px;flex:auto;padding:17px 16px;text-align:left;width:100%}
+#lj-root .lj-stock-heading i{flex:none;border-radius:12px;display:grid;width:40px;height:44px;place-items:center;background:#9b7af620;color:#c6afff}
+#lj-root .lj-stock-heading strong{flex:1;min-width:0;font-weight:600;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+#lj-root .lj-stock-heading small{display:block;font-size:12px;font-weight:400;color:#c2aaff}
+#lj-root .lj-stock-heading>svg{width:17px;color:#aaa7b3}
+#lj-root .lj-stock-catalog article>div{display:grid;grid-template-columns:repeat(4,1fr);margin:0 12px;border-top:1px solid var(--lj-line);padding:4px 0;gap:3px}
+#lj-root .lj-stock-catalog article>div button{min-height:42px;border-radius:10px;font-size:13px;color:#d4d1de}
+#lj-root .lj-stock-catalog article>div button.lj-stock-risk,#lj-portal .lj-stock .lj-stock-risk,#lj-portal .lj-stock [role=alert]{color:#ff9da9}
+#lj-root .lj-stock-catalog button:is(:hover,:focus-visible){background:#ffffff09}
+#lj-portal .lj-stock .lj-modal{display:flex;flex-direction:column;overflow:hidden;max-height:100%;min-height:0;background:#1d1d21}
+#lj-portal .lj-stock .lj-modal-header{padding:12px 18px;flex:none;gap:6px;background:#1d1d21}
+#lj-portal .lj-stock .lj-modal-header strong{font-weight:600;font-size:16px;min-width:0;overflow-wrap:anywhere}
+#lj-portal .lj-stock .lj-modal-content{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0;color:#eeedf3;line-height:1.6}
+#lj-portal .lj-stock .lj-stock-tools{padding:12px 18px 0;flex:none;gap:6px}
+#lj-portal .lj-stock .lj-stock-tools input{flex:1 1 90px;min-width:0}
+#lj-portal .lj-stock .lj-stock-tools select{flex:0 1 42%;min-width:90px}
+#lj-portal .lj-stock .lj-stock-tools :is(input,select),#lj-portal .lj-stock input[data-name]{padding:9px 10px;width:100%;font-size:14px;min-height:42px;background:#151518;line-height:1.35;margin:0;border-radius:12px}
+#lj-portal .lj-stock .lj-stock-meter{flex:1 0 100%;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#c1afea;gap:8px}
+#lj-portal .lj-stock .lj-stock-meter button{flex:none;min-height:38px;font-size:13px;color:#cbafff;border:0;background:none;padding:6px}
+#lj-portal .lj-stock .lj-stock-scroll{min-height:0;flex:1 1 auto;padding:10px 18px 16px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#lj-portal .lj-stock .lj-stock-scroll p,#lj-portal .lj-stock .lj-stock-scroll small{font-size:13px;line-height:1.6;color:#bdbbc7}
+#lj-portal .lj-stock .lj-stock-scroll h3{margin:16px 0 6px}
+#lj-portal .lj-stock .lj-stock-scroll ul{padding:10px 14px;list-style:none;border-radius:12px;background:#ffffff06;margin:7px 0 12px}
+#lj-portal .lj-stock .lj-stock-scroll li{padding:4px 0}
+#lj-portal .lj-stock .lj-stock-scroll summary{padding:8px 0;color:#c5acff;cursor:pointer;font-size:13px}
+#lj-portal .lj-stock .lj-stock-item{min-height:60px;display:flex;align-items:center;gap:12px;padding:12px 4px;margin:0;border-bottom:1px solid var(--lj-line);color:#edecf4}
+#lj-portal .lj-stock .lj-stock-item:has(input){cursor:pointer}
+#lj-portal .lj-stock .lj-stock-item:has(input:checked){background:#9872ff12}
+#lj-portal .lj-stock .lj-stock-item img{height:42px;width:36px;flex:none;border-radius:9px;object-fit:cover}
+#lj-portal .lj-stock .lj-stock-item input{margin:0 1px;padding:0;appearance:auto;accent-color:var(--lj-purple);width:20px;height:20px;flex:none;cursor:pointer}
+#lj-portal .lj-stock .lj-stock-item span{min-width:0;flex:1;overflow-wrap:anywhere}
+#lj-portal .lj-stock .lj-stock-item strong{display:block;font-size:14px;font-weight:600}
+#lj-portal .lj-stock .lj-stock-item small{display:block;font-size:12px;font-weight:400;color:#b4b0be;margin-top:3px}
+#lj-portal .lj-stock footer{display:flex;flex:none;padding:12px 18px;gap:10px;border-top:1px solid var(--lj-line);justify-content:flex-end;background:#1d1d21}
+#lj-portal .lj-stock button[data-stock],#lj-portal .lj-stock button[data-backup]{min-height:42px;font-size:14px;padding:8px 15px}
+#lj-portal .lj-stock .lj-stock-danger{background:#ba384e;color:white;border-radius:17px;font-weight:600}
+#lj-portal .lj-stock button:disabled{opacity:.4;cursor:default}
+#lj-portal .lj-stock .lj-stock-scroll :is(.lj-stock-risk,[role=alert]){color:#ffa9b6}
+#lj-portal .lj-stock .lj-stock-scroll .lj-stock-verified{color:#94deba}
+#lj-root .lj-creator-hero>div{min-width:0;overflow-wrap:anywhere}
+#lj-root button.lj-cover-button{width:108px;aspect-ratio:2/3;position:relative;overflow:hidden;flex:none;display:block;padding:0;border-radius:13px;background:#18181c}
+#lj-root button.lj-cover-button img{width:100%;height:100%;object-fit:cover;display:block}
+#lj-root .lj-cover-button span{position:absolute;inset:auto 0 0;display:flex;justify-content:center;gap:5px;padding:22px 2px 10px;align-items:center;background:linear-gradient(transparent,#08070bea);color:white;font-size:13px;font-weight:600}
+#lj-root .lj-cover-button svg{width:15px;height:15px}
+body.lj-active dialog.popup.lj-avatar-crop{background:#1c1c20!important;color:#efeff5!important;border-radius:18px!important;border:1px solid #ffffff23!important;max-width:calc(100vw - 24px)!important;max-height:calc(var(--lj-height) - 24px)!important}
+body.lj-active dialog.lj-avatar-crop .popup-crop-wrap{max-height:calc(var(--lj-height) - 180px)}
+body.lj-active dialog.lj-avatar-crop .popup-button-ok{border-radius:18px;background:var(--lj-purple);color:#fff}
+body.lj-active.lj-original-view #top-settings-holder .lj-original-panel {color:#eeedf5!important;font-family:system-ui,sans-serif!important;text-shadow:none!important;color-scheme:dark}
+body.lj-active.lj-original-view #top-settings-holder .lj-original-panel :is(.text_pole,select,textarea){background:#18181c!important;color:#edecf6!important;border:1px solid var(--lj-line)!important;border-radius:11px!important;max-width:100%;box-shadow:none!important}
+body.lj-active.lj-original-view #top-settings-holder .lj-original-panel :is(.menu_button,.inline-drawer-header){border:1px solid var(--lj-line)!important;border-radius:12px!important;background:#29292e!important;color:#e8e6ef!important;text-shadow:none!important;box-shadow:none!important}
+body.lj-active.lj-original-view #top-settings-holder .lj-original-panel input{accent-color:var(--lj-purple)}
+@media(max-width:600px){
+  #lj-root .lj-stock-tools{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:6px;margin-bottom:15px}
+  #lj-root .lj-stock-tools input{grid-column:1 / -1;max-width:100%;min-height:44px}
+  #lj-root .lj-stock-tools button{font-size:13px;padding:7px 4px}
+  #lj-root .lj-stock-catalog{gap:10px}
+  #lj-root .lj-stock-heading{padding:13px 14px}
+  #lj-root .lj-creator-hero{padding:14px;gap:14px}
+  #lj-root .lj-creator-hero .lj-row{gap:6px}
+  #lj-root .lj-creator-hero .lj-row button{font-size:13px;min-height:40px;padding:7px 9px}
+  #lj-root button.lj-cover-button{width:90px}
+  #lj-portal .lj-stock .lj-modal{border-radius:16px}
+  #lj-portal .lj-stock .lj-modal-header{padding:8px 12px}
+  #lj-portal .lj-stock .lj-stock-scroll{padding:8px 12px 12px}
+  #lj-portal .lj-stock .lj-stock-tools{padding:10px 12px 0}
+  #lj-portal .lj-stock footer{padding:10px 12px}
+  #lj-portal .lj-stock footer button[data-stock]{flex:1 1 auto;padding:9px 7px;min-width:0;min-height:44px}
+}
+@media(max-height:450px){
+  #lj-portal .lj-stock .lj-modal-content{display:block;overflow:auto}
+  #lj-portal .lj-stock .lj-stock-scroll{overflow:visible}
+  #lj-portal .lj-stock footer{padding-block:6px;position:sticky;bottom:0}
+  #lj-portal .lj-stock .lj-modal-header{padding-block:4px}
+}
+
+/* Whole-book editing stays inside the active theme, with a single vertical scroll area. */
+#lj-portal .lj-whole-book .lj-modal{display:flex;flex-direction:column;max-height:100%;height:min(780px,100%);overflow:hidden;border-radius:20px}
+#lj-portal .lj-whole-book .lj-modal-header{flex:none;padding:12px 18px}
+#lj-portal .lj-whole-book .lj-modal-content{display:flex;flex-direction:column;min-height:0;flex:1;padding:0}
+#lj-portal .lj-whole-book .lj-wh-tools{flex:1;min-height:0;padding:14px 18px;overflow-y:auto;overscroll-behavior:contain}
+#lj-portal .lj-whole-book .lj-wh-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#c5b4fc;margin:0 0 10px}
+#lj-portal .lj-whole-book .lj-wh-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,32%);gap:8px}
+#lj-portal .lj-whole-book :is(input:not([type=checkbox]),select){width:100%;font-size:14px;padding:9px 10px;min-height:42px}
+#lj-portal .lj-whole-book .lj-wh-actions,#lj-portal .lj-whole-book .lj-wh-footer{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#lj-portal .lj-whole-book button:is(.lj-soft,.lj-primary){padding:8px 11px;font-size:13px;min-height:42px}
+#lj-portal .lj-whole-book button:disabled{opacity:.38;cursor:default}
+#lj-portal .lj-whole-book .lj-wh-footer{justify-content:flex-end;flex:none;border-top:1px solid var(--lj-line);margin:0;padding:12px 18px;background:#1c1c20}
+#lj-portal .lj-whole-book .lj-wh-advanced:not([open]),#lj-portal .lj-whole-book .lj-wh-advanced>summary{display:none}
+#lj-portal .lj-whole-book .lj-wh-advanced{padding:8px 12px 12px;border:1px solid var(--lj-line);border-radius:14px;margin:10px 0}
+#lj-portal .lj-whole-book .lj-wh-advanced p,#lj-portal .lj-whole-book [role=status]{font-size:13px;color:#bebac9}
+#lj-portal .lj-whole-book .lj-wh-order{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(95px,1fr);gap:8px;align-items:end;margin:10px 0}
+#lj-portal .lj-whole-book .lj-wh-order label{min-width:0;margin:0}
+#lj-portal .lj-whole-book .lj-wh-order input{margin-top:6px}
+#lj-portal .lj-whole-book .lj-wh-list article{display:flex;align-items:flex-start;gap:6px;border-bottom:1px solid var(--lj-line);padding:8px 0}
+#lj-portal .lj-whole-book .lj-wh-list article>label{display:grid;place-items:center;min-width:36px;min-height:48px;margin:0;cursor:pointer}
+#lj-portal .lj-whole-book .lj-wh-list input[type=checkbox]{appearance:auto;accent-color:var(--lj-purple);margin:0;padding:0;width:18px;height:18px;cursor:pointer}
+#lj-portal .lj-whole-book .lj-wh-list details{min-width:0;flex:1;padding:4px 0;overflow-wrap:anywhere}
+#lj-portal .lj-whole-book .lj-wh-list summary{cursor:pointer;line-height:1.55}
+#lj-portal .lj-whole-book .lj-wh-list small{display:block;color:#aaa6b4;font-size:12px}
+#lj-portal .lj-whole-book .lj-wh-list details p{white-space:pre-wrap;font-size:13px;color:#cdcbd5;line-height:1.65}
+#lj-portal .lj-whole-book .lj-wh-move{display:flex;gap:2px}
+#lj-portal .lj-whole-book .lj-wh-move button{font-size:20px;line-height:1;width:42px;height:46px;border-radius:10px;color:#c7b6ff}
+#lj-portal .lj-whole-book .lj-wh-move button:enabled:hover{background:#9878ff1a}
+@media(max-width:540px){
+  #lj-portal .lj-whole-book .lj-modal{border-radius:16px}
+  #lj-portal .lj-whole-book .lj-wh-tools{padding:12px}
+  #lj-portal .lj-whole-book .lj-wh-footer{padding:10px;justify-content:space-between}
+  #lj-portal .lj-whole-book button:is(.lj-soft,.lj-primary){padding:7px 9px;flex:1 0 auto}
+  #lj-portal .lj-whole-book .lj-wh-actions{gap:4px}
+  #lj-portal .lj-whole-book .lj-wh-order{grid-template-columns:1fr 1fr}
+  #lj-portal .lj-whole-book .lj-wh-order select{grid-column:1/-1}
+}
+@media(max-height:420px){
+  #lj-portal .lj-whole-book .lj-modal-header,#lj-portal .lj-whole-book .lj-wh-footer{padding:4px 10px}
+}

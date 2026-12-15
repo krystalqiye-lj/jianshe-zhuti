@@ -28,7 +28,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-    const VERSION = '0.4.31';
+    const VERSION = '0.4.32';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -217,7 +217,7 @@ export function releaseThemeSettings() {
       entryLast=last;
       // VRS secondary openings intentionally begin with prose, without a theatre.
       // Limit the top-entry preference to their untouched one-message previews.
-      const vrsProseOpening=selected()?.avatar==='VRS 5＋1.png' && count===1 &&
+      const vrsProseOpening=count===1 &&
         /<!--\s*vrs-opening:(?:kwon|heye|asai|cui|chi)-solo-2\s*-->/.test(ctx().chat[0]?.mes||'');
       if(vrsProseOpening){if(chat.scrollTop>1)chat.scrollTop=0;}
       else if(bottomGap(chat)>1)chat.scrollTop=chat.scrollHeight;
@@ -843,6 +843,134 @@ export function releaseThemeSettings() {
     const unused=prompts.filter(p=>!order.some(o=>o.identifier===p.identifier));
     return `<section class="lj-form-section"><div class="lj-row lj-space"><div><h2>提示词条目</h2><p class="lj-muted">${escapeHtml(currentPreset())}</p></div><button class="lj-primary" data-action="prompt-add">新建条目</button></div><div class="lj-prompt-list">${list.map(({p,o},i)=>`<article class="lj-prompt-row"><span class="lj-order">${i+1}</span><div class="lj-prompt-label"><strong>${escapeHtml(promptName(p))}</strong><small>${p.marker?'自动填入对应内容':escapeHtml(promptRoles[p.role]||p.role||promptRoles.system)} · ${p.injection_position===1?'插入聊天记录':'按列表顺序发送'}</small></div><label class="lj-switch"><input type="checkbox" aria-label="启用 ${escapeHtml(promptName(p))}" data-prompt-toggle="${escapeHtml(p.identifier)}" ${o.enabled?'checked':''}><span></span></label><button class="lj-iconbutton" data-action="prompt-move" data-id="${escapeHtml(p.identifier)}" data-direction="-1" aria-label="上移 ${escapeHtml(p.name)}">↑</button><button class="lj-iconbutton" data-action="prompt-move" data-id="${escapeHtml(p.identifier)}" data-direction="1" aria-label="下移 ${escapeHtml(p.name)}">↓</button><button class="lj-soft" data-action="prompt-edit" data-id="${escapeHtml(p.identifier)}">编辑</button></article>`).join('')}</div>${unused.length?`<h3 style="margin-top:24px">尚未加入发送列表</h3>${unused.map(p=>`<button class="lj-soft" style="margin:10px 8px 0 0" data-action="prompt-edit" data-id="${escapeHtml(p.identifier)}">${escapeHtml(promptName(p))}</button>`).join('')}`:''}</section>`;
   }
+  const cardCoverRevision=new Map();
+  let coverPick=null;
+  function coverButton(c){
+    const creating=ctx().menuType==='create',id=creating?'':c?.avatar;
+    if(!creating&&!id)return '';
+    const image=creating?($('#avatar_load_preview')?.getAttribute('src')||'/img/ai4.png'):avatar(c);
+    const label=creating?'选择封面':'更换封面';
+    return `<button type="button" data-action="change-cover" class="lj-cover-button" data-avatar="${escapeHtml(id)}" aria-label="${label}">
+       <img src="${escapeHtml(image)}" alt=""><span>${icon('edit')}${label}</span></button>`;
+  }
+  function changeCoverNative(avatarId){
+    const valid=()=>route==='workspace'&&workspaceKey==='characters'&&
+      (avatarId?ctx().menuType!=='create'&&selected()?.avatar===avatarId&&
+        (!$('#avatar_url_pole')||$('#avatar_url_pole').value===avatarId):ctx().menuType==='create');
+    if(!valid())throw Error('角色已切换，请重新进入角色管理。');
+    // Resolve the current input on every click. The host replaces it after saving.
+    const input=$('#add_avatar_button[type="file"]')||$('#avatar_load[type="file"]');
+    if(!input?.isConnected||input.disabled)throw Error('角色封面上传还没有加载好，请重新打开这张角色卡。');
+    if(input.form&&input.form.id&&input.form.id!=='form_create')throw Error('未找到角色封面上传控件，请刷新后重试。');
+    coverPick?.cancel?.();
+    const pick={input,avatarId,previous:ctx().createCharacterData?.avatar};
+    const cancel=()=>{
+      input.removeEventListener('change',changed,true);input.removeEventListener('cancel',cancel);
+      if(coverPick===pick)coverPick=null;
+    };
+    const changed=e=>{
+      input.removeEventListener('cancel',cancel);
+      if(!input.files?.length){cancel();return;}
+      if(!valid()){
+        e.stopImmediatePropagation();input.value='';cancel();toast('角色已经变化，未更换封面。');return;
+      }
+      pick.file=input.files[0];
+    };
+    pick.cancel=cancel;coverPick=pick;
+    input.addEventListener('change',changed,{capture:true,once:true});
+    input.addEventListener('cancel',cancel,{once:true});
+    input.click();
+  }
+  function hookCoverCrop(dialog){
+    const pick=coverPick;
+    if(!pick?.file||pick.dialog||!dialog.querySelector('.popup-crop-image[src]'))return;
+    const popup=ctx().Popup?.util?.popups?.find(p=>p.dlg===dialog);
+    if(!popup||popup.type!==ctx().POPUP_TYPE?.CROP)return;
+    pick.dialog=dialog;
+    dialog.classList.add('lj-avatar-crop');
+    dialog.addEventListener('close',()=>{
+      if(coverPick===pick&&!(popup.result>0)){
+        if(pick.input.files?.[0]===pick.file)pick.input.value='';
+        if(!pick.avatarId&&ctx().createCharacterData?.avatar?.[0]===pick.file)ctx().createCharacterData.avatar=pick.previous;
+        pick.cancel();
+      }
+    },{once:true});
+  }
+  function mountCoverControls(context){
+    const update=event=>{
+      const id=event?.detail?.character?.avatar||selected()?.avatar;
+      if(!id||coverPick?.avatarId!==id||!coverPick.file)return;
+      cardCoverRevision.set(id,Date.now());
+      coverPick.cancel();
+    };
+    const signal=context.eventTypes.CHARACTER_EDITED;
+    if(signal){context.eventSource.on(signal,update);listeners.push(()=>context.eventSource.removeListener(signal,update));}
+    const preview=$('#avatar_load_preview');
+    if(preview){
+      const observer=new W.MutationObserver(()=>{
+        if(ctx()?.menuType==='create'&&route==='workspace'&&workspaceKey==='characters'){
+          const target=root.querySelector('.lj-cover-button[data-avatar=""] img');if(target)target.src=preview.src;
+        }
+      });
+      observer.observe(preview,{attributes:true,attributeFilter:['src']});observers.push(observer);
+    }
+    listeners.push(()=>coverPick?.cancel());
+  }
+  let useLegacyCover=false,coverUploading=false;
+  function changeCover(avatarId){
+    const context=ctx(),owner=context.extensionSettings;
+    if(!avatarId||useLegacyCover||!context.Popup||!context.POPUP_TYPE?.CROP)return changeCoverNative(avatarId);
+    const ready=()=>!disposed&&route==='workspace'&&workspaceKey==='characters'&&
+      ctx().extensionSettings===owner&&ctx().menuType!=='create'&&selected()?.avatar===avatarId;
+    if(!ready())throw Error('角色已切换，请重新进入角色管理。');
+    if(coverUploading){toast('正在更换封面，请稍等。');return;}
+    chooseLibraryFile('image/*',async file=>{
+      if(!ready()||resourceBusy||coverUploading)throw Error('状态已改变，请重新选择封面。');
+      if(!file.size||!file.type.startsWith('image/')||/svg/i.test(file.type))throw Error('请选择普通图片作为角色封面。');
+      const url=W.URL.createObjectURL(file);
+      coverUploading=true;
+      try{
+        let crop='';
+        if(!context.powerUserSettings?.never_resize_avatars){
+          const popup=new context.Popup('调整角色封面',context.POPUP_TYPE.CROP,'',{cropImage:url,okButton:'确认更换',cancelButton:'取消'});
+          popup.dlg?.classList.add('lj-avatar-crop');
+          if(!await popup.show())return;
+          const d=popup.cropData;
+          if(!d||!Number.isFinite(d.width)||!Number.isFinite(d.height)||d.width<=0||d.height<=0)throw Error('没有读到裁剪范围，请重新选图。');
+          crop='?crop='+encodeURIComponent(JSON.stringify(d));
+        }else{
+          const popup=new context.Popup('按原图更换角色封面？',context.POPUP_TYPE.CONFIRM,'',{okButton:'确认更换',cancelButton:'取消'});
+          popup.dlg?.classList.add('lj-avatar-crop');
+          if(!(await popup.show()>0))return;
+        }
+        if(!ready()||resourceBusy)throw Error('角色或页面已切换，没有更换封面。');
+        const body=new W.FormData();
+        body.append('avatar',file);body.append('avatar_url',avatarId);
+        const headers={...context.getRequestHeaders({omitContentType:true})};
+        for(const k in headers)if(k.toLowerCase()==='content-type')delete headers[k];
+        const res=await W.fetch('/api/characters/edit-avatar'+crop,{method:'POST',headers,body,cache:'no-store',redirect:'error'});
+        if(res.status===404||res.status===405){
+          useLegacyCover=true;throw Error('此版本请再次点「更换封面」，使用酒馆自带的换图功能。');
+        }
+        if(!res.ok)throw Error('酒馆没有确认封面已保存，请刷新后核对。');
+        const c={avatar:avatarId},oldUrl=avatar(c),oldThumb=thumb(c);
+        cardCoverRevision.set(avatarId,Date.now());
+        const src=avatar(c),thumbnail=thumb(c);
+        if(ready()){
+          const preview=$('#avatar_load_preview');
+          if(preview)preview.src=src;
+        }
+        for(const img of D.querySelectorAll('#lj-root img, #chat .avatar img, #rm_print_characters_block img')){
+          const path=img.getAttribute('src');
+          if(path===oldThumb)img.src=thumbnail;else if(path===oldUrl)img.src=src;
+        }
+        toast('角色封面已更换');
+      }finally{
+        coverUploading=false;W.URL.revokeObjectURL(url);
+      }
+    });
+  }
+
   function characterWorkspace(){
     const maps={
       '基础资料':['character_name_pole','creator_notes_textarea','creator_textarea','character_version_textarea','tags_textarea'],
@@ -851,15 +979,7 @@ export function releaseThemeSettings() {
     };
     if(workspaceTab==='群聊与管理')return `<div class="lj-row lj-wrap" style="margin-bottom:20px"><button class="lj-primary" data-action="create-group">创建群聊</button><button class="lj-soft" data-action="import-char">导入角色</button><button class="lj-soft" data-action="character-actions">更多角色操作</button></div>`+mirrorGroup($('#rm_group_chats_block'),{showAll:true});
     const c=selected(),fields=(maps[workspaceTab]||maps['基础资料']).map(id=>D.getElementById(id)).filter(Boolean);
-    return `<section class="lj-creator-hero">${c?`<img src="${escapeHtml(avatar(c))}" alt="角色封面">`:''}<div><h2>${escapeHtml(ctx().menuType==='create'?'创建新角色':c?.name||'角色资料')}</h2><p class="lj-muted">设定、开场与专属规则</p><div class="lj-row lj-wrap"><button class="lj-soft" data-action="source-action" data-source="${fieldId($('#avatar_load')||$('#add_avatar_button')||$('#character_import_file'))}">更换角色图</button><button class="lj-soft" data-action="greetings">开场故事</button><button class="lj-soft" data-action="world-binding">绑定世界书</button></div></div></section>${(!workspaceTab || workspaceTab==='基础资料')?characterBannerField(c):''}<section class="lj-form-section"><div class="lj-form-grid">${fields.map(mirrorField).join('')}</div><div class="lj-form-actions"><button class="lj-primary" data-action="save-character">保存角色</button>${c && ctx().menuType!=='create'?`<button type="button" class="lj-soft lj-character-delete" data-action="delete-character" data-avatar="${escapeHtml(c.avatar)}">删除角色</button>`:''}</div></section>`;
-  }
-  function requestCharacterDelete(avatar) {
-    const c=selected();
-    if(!c || ctx().menuType==='create' || c.avatar!==avatar)throw Error('角色已切换，请重新打开角色管理后再操作。');
-    const button=D.querySelector('#delete_button:not(option)');
-    if(!button)throw Error('未找到酒馆的删除角色入口，请打开原角色管理。');
-    // Reuse Tavern's confirmation and its optional chat-deletion checkbox.
-    button.click();
+    return `<section class="lj-creator-hero">${coverButton(c)}<div><h2>${escapeHtml(ctx().menuType==='create'?'创建新角色':c?.name||'角色资料')}</h2><p class="lj-muted">设定、开场与专属规则</p><div class="lj-row lj-wrap"><button class="lj-soft" data-action="greetings">开场故事</button><button class="lj-soft" data-action="world-binding">绑定世界书</button></div></div></section>${(!workspaceTab || workspaceTab==='基础资料')?characterBannerField(c):''}<section class="lj-form-section"><div class="lj-form-grid">${fields.map(mirrorField).join('')}</div><div class="lj-form-actions"><button class="lj-primary" data-action="save-character">保存角色</button>${c && ctx().menuType!=='create'?`<button type="button" class="lj-soft lj-character-delete" data-action="delete-character" data-avatar="${escapeHtml(c.avatar)}">删除角色</button>`:''}</div></section>`;
   }
   function installedExtensions(){
     if(!extensionCatalog&&!extensionLoad)extensionLoad=loadExtensionCatalog();
@@ -973,6 +1093,7 @@ export function releaseThemeSettings() {
   function adaptDialogs(){
     if(disposed||!D.body.classList.contains('lj-active'))return;
     for(const dialog of D.querySelectorAll('dialog.popup[open],.TH-popup[role="dialog"] .popup[role="dialog"]')){
+      hookCoverCrop(dialog);
       const content=dialog.querySelector('.popup-content');
       for(const child of content?.childNodes||[]){
         if(child.nodeType!==3||child.nextSibling?.classList?.contains('lj-popup-note'))continue;
@@ -1029,8 +1150,8 @@ export function releaseThemeSettings() {
   let originalView=null;
   function originalWorkspaceLink(){
     const labels={
-      extensions:workspaceTab==='已安装扩展'?'打开酒馆的扩展管理':('在原版中操作'+workspaceTabTitle(workspaceTab)),
-      generation:'查看当前接口的完整生成选项', users:'查看酒馆原有的界面选项',
+      extensions:workspaceTab==='已安装扩展'?'打开酒馆的扩展管理':('更多选项 · '+workspaceTabTitle(workspaceTab)),
+      generation:'查看当前接口的完整生成选项', users:'完整界面选项',
       format:'查看完整的消息格式选项',backgrounds:'在酒馆图库中批量整理背景',account:'打开酒馆的账户与数据选项',
     };
     const label=labels[workspaceKey];
@@ -1045,49 +1166,23 @@ export function releaseThemeSettings() {
     D.body.classList.remove('lj-original-view');
   }
   async function openOriginalView(key,trigger){
+    if(key==='worlds'){if(route==='world-editor')showWholeBook();else openNative('worlds');return;}
     if(originalView||!Object.hasOwn(screenConfig,key))return;
     const panel=$(screenConfig[key].source);
     if(!panel)throw Error('酒馆还没有加载这个面板。');
-    const editingWorld=key==='worlds'&&route==='world-editor';
-    if(editingWorld&&worldDirty)throw Error('请先保存当前世界书的修改，再打开整本书管理。');
     const bar=D.createElement('header'),returnButton=D.createElement('button'),heading=D.createElement('strong');
     const origin=dialogName(visibleDialog())||pageName(), revision=navigationRevision;
-    const session={key,panel,bar,trigger,previousTop:panel.scrollTop,editingWorld,revision,undoLabels:[]};
+    const session={key,panel,bar,trigger,previousTop:panel.scrollTop,revision,undoLabels:[]};
     originalView=session;
     bar.className='lj-original-toolbar';returnButton.type='button';
     returnButton.textContent='‹ 返回'+origin;
-    heading.textContent=editingWorld?worldName:(key==='api'?'当前连接的服务商选项':screenConfig[key].name);
+    heading.textContent=(key==='api'?'当前连接的服务商选项':screenConfig[key].name);
     bar.append(returnButton,heading);
     returnButton.addEventListener('click',()=>void returnFromOriginalView());
     try{
-      if(editingWorld){
-        const host=await loadRoleWorlds();
-        const select=panel.querySelector('#world_editor_select');
-        const opt=[...(select?.options||[])].find(o=>o.value!==''&&o.text===worldName);
-        if(!opt||!host?.showWorldEditor)throw Error('暂时无法打开这本世界书。');
-        if(originalView!==session||revision!==navigationRevision)return;
-        select.value=opt.value;
-        await host.showWorldEditor(worldName);
-      }
       if(originalView!==session||revision!==navigationRevision)return;
       D.body.append(bar);panel.classList.add('lj-original-panel');D.body.classList.add('lj-original-view');
       panel.scrollTop=0;returnButton.focus({preventScroll:true});
-      if(editingWorld){
-        const labels={world_popup_name_button:'重命名这本书',world_duplicate:'复制整本书',world_popup_delete:'删除整本书',world_backfill_memos:'用关键词补全空标题',world_apply_current_sorting:'把当前排序写入条目顺序',world_popup_new:'新增条目',OpenAllWIEntries:'展开全部条目',CloseAllWIEntries:'收起全部条目',world_import_button:'导入世界书',world_popup_export:'下载世界书'};
-        for(const [id,label] of Object.entries(labels)){
-          const control=D.getElementById(id);if(!panel.contains(control))continue;
-          const attrs=['aria-label','role','tabindex'],prior=attrs.map(a=>control.getAttribute(a));
-          control.dataset.ljActionName=label;
-          control.setAttribute('aria-label',label);control.setAttribute('role','button');control.tabIndex=0;
-          const activate=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();control.click();}};
-          control.addEventListener('keydown',activate);
-          session.undoLabels.push(()=>{
-            delete control.dataset.ljActionName;control.removeEventListener('keydown',activate);
-            attrs.forEach((a,i)=>prior[i]===null?control.removeAttribute(a):control.setAttribute(a,prior[i]));
-          });
-        }
-        panel.querySelector('#world_popup')?.scrollIntoView({block:'start'});
-      }
       if(key==='extensions' && workspaceTab!=='已安装扩展'){
         const heading=[...panel.querySelectorAll('.inline-drawer-header')].find(h=>tidy(h.textContent)===workspaceTab);
         if(heading){
@@ -1103,19 +1198,6 @@ export function releaseThemeSettings() {
     if(!session||session.returning)return;
     session.returning=true;
     try{
-      if(session.editingWorld){
-        const selectedOption=session.panel.querySelector('#world_editor_select')?.selectedOptions[0];
-        const name=selectedOption?.value?selectedOption.text:'';
-        const data=name&&await ctx().loadWorldInfo(name);
-        if(originalView!==session)return;
-        if(data){
-          if(worldName!==name){worldSearch='';worldTab='内容';worldUid='';}
-          worldName=name;worldDraft=JSON.parse(JSON.stringify(data));worldDirty=false;
-          if(!Object.hasOwn(worldDraft.entries||{},worldUid))worldUid=String(Object.keys(worldDraft.entries||{})[0]||'');
-        }else{
-          dismissOriginalView();await backPage();return;
-        }
-      }
       dismissOriginalView();
       render();visibleDialog()?.dispatchEvent(new W.Event('lj-resume'));
       if(session.trigger?.isConnected)session.trigger.focus({preventScroll:true});
@@ -1173,12 +1255,216 @@ export function releaseThemeSettings() {
     outletName:'插入位置选“由模板指定的位置”时使用，与模板调用的名称相同。',
   };
   const worldDefaults={key:[],keysecondary:[],comment:'新条目',content:'',constant:false,vectorized:false,selective:true,selectiveLogic:0,addMemo:false,order:100,position:0,disable:false,ignoreBudget:false,excludeRecursion:false,preventRecursion:false,matchPersonaDescription:false,matchCharacterDescription:false,matchCharacterPersonality:false,matchCharacterDepthPrompt:false,matchScenario:false,matchCreatorNotes:false,delayUntilRecursion:0,probability:100,useProbability:true,depth:4,outletName:'',group:'',groupOverride:false,groupWeight:100,scanDepth:null,caseSensitive:null,matchWholeWords:null,useGroupScoring:null,automationId:'',role:0,sticky:null,cooldown:null,delay:null,triggers:[]};
+  // Reorder the browser list independently from the model's insertion priority.
+  const wholeOriginals=new WeakMap(),wholeSaving=new Set();
+  const wholeClone=value=>JSON.parse(JSON.stringify(value));
+  function wholeEqual(a,b){
+    if(a===b)return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&wholeEqual(a[key],b[key]));
+  }
+  function wholeBookEntries(book){
+    const entries=Object.values(book.entries||{});
+    const custom=entries.some(e=>e.displayIndex!=null);
+    return entries.sort((a,b)=>(custom?(a.displayIndex??Infinity)-(b.displayIndex??Infinity):0)||b.order-a.order||a.uid-b.uid);
+  }
   async function openWorld(name){
     const revision=navigationRevision,origin=capturePage();
-    const data=await ctx().loadWorldInfo(name);if(revision!==navigationRevision)return;if(!data)throw Error('无法读取世界书');
-    worldDraft=JSON.parse(JSON.stringify(data));worldName=name;worldUid=String(Object.keys(worldDraft.entries||{})[0]||'');worldSearch='';worldTab='内容';worldDirty=false;navigate('world-editor',origin);
+    const data=await post('/api/worldinfo/get',{name});
+    if(revision!==navigationRevision)return;
+    if(!data?.entries||typeof data.entries!=='object')throw Error('无法读取世界书，未打开空白副本。');
+    worldDraft=wholeClone(data);wholeOriginals.set(worldDraft,data);
+    worldName=name;worldUid=String(wholeBookEntries(worldDraft)[0]?.uid??'');worldSearch='';worldTab='内容';worldDirty=false;
+    navigate('world-editor',origin);
   }
-  async function saveWorldDraft(){if(!worldDraft||!worldName)return;await ctx().saveWorldInfo(worldName,JSON.parse(JSON.stringify(worldDraft)),true);worldDirty=false;toast('世界书已保存');}
+  async function saveWorldDraft(){
+    const draft=worldDraft,name=worldName;
+    if(!draft||!name||wholeSaving.has(name))return;
+    const invalid=root.querySelector('[data-world-property]:invalid');
+    if(invalid){invalid.reportValidity();return;}
+    const saved=wholeOriginals.get(draft),snapshot=wholeClone(draft);
+    wholeSaving.add(name);
+    try{
+      const current=await post('/api/worldinfo/get',{name});
+      if(draft!==worldDraft||name!==worldName||!wholeEqual(snapshot,draft))throw Error('编辑内容已改变，请重新保存。');
+      if(!wholeEqual(current,snapshot)){
+        if(!saved||!wholeEqual(saved,current))throw Error('另一个页面修改了这本书。请先导出草稿，再重新打开核对。');
+        await ctx().saveWorldInfo(name,wholeClone(snapshot),true);
+        const result=await post('/api/worldinfo/get',{name});
+        if(!wholeEqual(result,snapshot))throw Error('存储内容与草稿不一致。已保留草稿，请重试或导出。');
+      }
+      wholeOriginals.set(draft,snapshot);
+      if(draft===worldDraft&&name===worldName){
+        worldDirty=!wholeEqual(snapshot,draft);
+        toast(worldDirty?'上一版已保存，新修改还需保存。':'世界书已保存');
+      }
+    }finally{wholeSaving.delete(name);}
+  }
+  function showWholeBook(){
+    const draft=worldDraft,name=worldName;
+    if(!draft||!name||wholeSaving.has(name))return;
+    const invalid=root.querySelector('[data-world-property]:invalid');
+    if(invalid){invalid.reportValidity();return;}
+    const book=wholeClone(draft),list=wholeBookEntries(book),chosen=new Set();
+    if(list.some(e=>!Object.hasOwn(book.entries,e.uid)||book.entries[e.uid]!==e)){
+      toast('条目编号缺失或重复，请先导出检查。');return;
+    }
+    const btn=(key,title,cls='lj-soft')=>`<button type="button" data-whole="${key}" class="${cls}">${title}</button>`;
+    const sortFields=[['comment','名称'],['content','正文长度'],['depth','深度'],['order','插入顺序'],['uid','条目编号'],['probability','触发概率']];
+    const layer=modal('管理世界书',`
+      <div class="lj-wh-tools">
+        <strong class="lj-wh-name">${escapeHtml(name)}</strong>
+        <div class="lj-wh-filter"><input type="search" placeholder="搜索条目、关键词或正文" aria-label="查找条目"><select aria-label="排列方式">
+          <option value="">手动排列</option><option value="priority">常驻优先</option>
+          ${sortFields.map(([field,title])=>`<option value="+${field}">${title} ↑</option><option value="-${field}">${title} ↓</option>`).join('')}
+        </select></div>
+        <div class="lj-wh-actions">${btn('all','全选')}${btn('enable','启用')}${btn('disable','停用')}${btn('new','新增')}${btn('tools','更多')}</div>
+        <details class="lj-wh-advanced"><summary>整理条目</summary>
+          <p>上下移动只改列表显示。改动插入顺序会影响模型收到的内容。</p>
+          <div class="lj-wh-actions">${btn('expand','展开全部')}${btn('titles','用关键词补空标题')}${btn('arrange','保留当前排列')}</div>
+          <div class="lj-wh-order"><label>首项数值<input type="number" min="0" step="1" value="${Math.max(100,list.length)}"></label><label>间隔<input type="number" min="1" step="1" value="1"></label>
+          <select aria-label="后续数值"><option value="-1">逐条减小</option><option value="1">逐条增大</option></select></div>
+          ${btn('order','按当前排列重设全书插入顺序')}
+        </details>
+        <div role="status"></div>
+        <div class="lj-wh-list"></div>
+      </div>
+      <div class="lj-wh-footer">${btn('export','导出草稿')}${btn('apply','回到编辑')}${btn('save','保存世界书','lj-primary')}</div>`,'740px');
+    layer.classList.add('lj-whole-book');
+    const q=selector=>layer.querySelector(selector),rows=q('.lj-wh-list'),searchField=q('input[type=search]'),sort=q('.lj-wh-filter select'),more=q('details'),status=q('[role=status]');
+    const button=key=>q('[data-whole="'+key+'"]');
+    const raw=Array.isArray(book.originalData?.entries)?book.originalData.entries:null;
+    const originals=new Map((raw||[]).map(o=>[String(o.id??o.uid),o]));
+    const keys=e=>Array.isArray(e.key)?e.key.join(', '):'';
+    const displayName=e=>e.comment||keys(e)||'未命名条目';
+    let view=[],changed=false,active=worldUid,expand=false;
+    function set(e,key,value){
+      if(e[key]===value)return;
+      e[key]=value;changed=true;
+      const original=originals.get(String(e.uid));
+      if(!original)return;
+      if(key==='displayIndex'){
+        if(!original.extensions||typeof original.extensions!=='object')original.extensions={};
+        original.extensions.display_index=value;
+      }else if(key==='order')original.insertion_order=value;
+      else if(key==='disable')original.enabled=!value;
+      else if(key==='comment')original.comment=value;
+    }
+    function numberDisplay(){list.forEach((e,i)=>set(e,'displayIndex',i));}
+    function sorted(){
+      const result=list.slice(),rule=sort.value;
+      if(!rule)return result;
+      const field=rule.slice(1),direction=rule[0]==='-'?-1:1;
+      const priority=e=>e.disable?2:e.constant?0:1;
+      const weight=e=>field==='content'?String(e.content??'').length:Number(e[field]??0);
+      return result.sort((a,b)=>{
+        const primary=rule==='priority'?priority(a)-priority(b):field==='comment'?String(a.comment??'').localeCompare(String(b.comment??'')):weight(a)-weight(b);
+        return direction*primary||b.order-a.order||a.uid-b.uid;
+      });
+    }
+    function buttons(message=''){
+      const filtered=!!searchField.value.trim();
+      button('all').textContent=view.length&&view.every(e=>chosen.has(e))?'取消全选':filtered?'选中结果':'全选';
+      button('all').disabled=!view.length;
+      button('enable').disabled=button('disable').disabled=!chosen.size;
+      button('arrange').disabled=!sort.value||filtered||!list.length;
+      button('order').disabled=filtered||!list.length;
+      button('expand').textContent=expand?'折叠全部':'展开全部';
+      status.textContent=message||`共 ${list.length} 条 · 已选 ${chosen.size} 条`+(filtered?` · 找到 ${view.length} 条`:changed?' · 调整后请保存':'');
+    }
+    function paint(message=''){
+      const query=searchField.value.trim().toLowerCase(),showArrows=!query&&!sort.value;
+      view=sorted().filter(e=>!query||[e.comment,keys(e),e.keysecondary,e.content].join(' ').toLowerCase().includes(query));
+      rows.innerHTML=view.map((e,i)=>`<article data-row="${i}">
+        <label><input type="checkbox" aria-label="选择 ${escapeHtml(displayName(e))}" ${chosen.has(e)?'checked':''}></label>
+        <details ${expand?'open':''}><summary><b>${escapeHtml(displayName(e))}</b><small>${e.disable?'停用':e.constant?'常驻':'启用'} · 顺序 ${escapeHtml(e.order??100)}</small></summary>
+          <div class="lj-wh-actions">${btn('edit','编辑此条')}${btn('copy','复制条目')}</div>
+          <p>${escapeHtml(e.content||'还没有正文')}</p></details>
+        ${showArrows?`<div class="lj-wh-move"><button type="button" data-whole="up" aria-label="上移" ${i?'':'disabled'}>↑</button><button type="button" data-whole="down" aria-label="下移" ${i===view.length-1?'disabled':''}>↓</button></div>`:''}
+        </article>`).join('')||'<p class="lj-muted">没有符合条件的条目</p>';
+      buttons(message);
+    }
+    function finish(save=false,open=false){
+      if(worldName!==name||worldDraft!==draft||wholeSaving.has(name)){status.textContent='编辑中的书已变化，请重新打开。';return;}
+      if(changed){draft.entries=book.entries;if(raw)draft.originalData=book.originalData;worldDirty=true;}
+      if(open){worldUid=active;worldTab='内容';worldSearch='';}
+      closeDialog(layer);render();
+      if(save)saveWorldDraft().catch(error=>toast('未确认保存，已保留草稿。'+error.message));
+    }
+    function create(source){
+      let uid=0;
+      while(Object.hasOwn(book.entries,uid))uid++;
+      const e={...wholeClone(source||worldDefaults),uid};
+      if(source)e.comment=displayName(source)+'（副本）';
+      book.entries[uid]=e;
+      list.splice(source?list.indexOf(source)+1:list.length,0,e);
+      if(raw){
+        const old=source&&originals.get(String(source.uid));
+        const item=old?wholeClone(old):{keys:e.key,secondary_keys:e.keysecondary,content:e.content,insertion_order:e.order,enabled:!e.disable,constant:e.constant,selective:e.selective,extensions:{position:e.position}};
+        Object.assign(item,{id:uid,comment:e.comment});if(Object.hasOwn(item,'uid'))item.uid=uid;
+        raw.push(item);originals.set(String(uid),item);
+      }
+      numberDisplay();changed=true;active=String(uid);finish(false,true);
+    }
+    searchField.addEventListener('input',()=>{chosen.clear();paint();rows.scrollTop=0;});
+    sort.addEventListener('change',()=>{paint();rows.scrollTop=0;});
+    rows.addEventListener('change',event=>{
+      if(event.target.type!=='checkbox')return;
+      const e=view[event.target.closest('article').dataset.row];
+      if(event.target.checked)chosen.add(e);else chosen.delete(e);
+      buttons();
+    });
+    layer.addEventListener('click',event=>{
+      const control=event.target.closest('button[data-whole]');
+      if(!control||control.disabled)return;
+      const action=control.dataset.whole,i=Number(control.closest('article')?.dataset.row),e=view[i];
+      if(action==='export'){downloadData(name+'.json',book);return;}
+      if(action==='apply'||action==='save'){finish(action==='save');return;}
+      if(action==='edit'){active=String(e.uid);finish(false,true);return;}
+      if(action==='new'||action==='copy'){create(action==='copy'?e:null);return;}
+      if(action==='tools'){more.open=!more.open;return;}
+      if(action==='all'){
+        const all=view.every(item=>chosen.has(item));for(const item of view)all?chosen.delete(item):chosen.add(item);
+      }
+      if(action==='expand')expand=!expand;
+      if(action==='enable'||action==='disable'){
+        for(const item of chosen)set(item,'disable',action==='disable');
+        chosen.clear();
+      }
+      if(action==='titles'){
+        let n=0;
+        for(const item of chosen.size?chosen:view){
+          if(String(item.comment||'').trim()||!keys(item))continue;
+          set(item,'comment',keys(item).slice(0,100));n++;
+        }
+        paint('已补齐 '+n+' 个空标题，原有标题保持不变。');return;
+      }
+      if(action==='arrange'){
+        list.splice(0,list.length,...view);numberDisplay();sort.value='';
+      }
+      if(action==='order'){
+        const fields=more.querySelectorAll('input');
+        const first=fields[0].valueAsNumber,step=fields[1].valueAsNumber,dir=Number(more.querySelector('select').value);
+        if(!Number.isSafeInteger(first)||first<0||!Number.isSafeInteger(step)||step<1||!Number.isSafeInteger(first+step*(view.length-1))){
+          status.textContent='请填非负整数，间隔至少为 1。';return;
+        }
+        if(dir<0&&first<(view.length-1)*step){status.textContent='首项数值太小，请调高或改为逐条增大。';return;}
+        list.splice(0,list.length,...view);numberDisplay();sort.value='';
+        list.forEach((item,j)=>set(item,'order',first+j*step*dir));
+        more.open=false;paint('已调整全书插入顺序，保存后生效。');return;
+      }
+      if(action==='up'||action==='down'){
+        const j=i+(action==='up'?-1:1);
+        if(!list[j]||sort.value||searchField.value.trim())return;
+        [list[i],list[j]]=[list[j],list[i]];numberDisplay();paint();
+        rows.children[j]?.scrollIntoView?.({block:'nearest'});return;
+      }
+      paint();
+    });
+    paint();
+  }
+
   function worldPropertyField(key,value){
     const label=Object.hasOwn(worldLabels,key)?worldLabels[key]:key;
     const attr=`data-world-property="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"`;
@@ -1224,10 +1510,10 @@ export function releaseThemeSettings() {
   }
   function worldEditor(){
     if(!worldDraft)return '<div class="lj-empty">请选择世界书</div>';
-    const entries=Object.values(worldDraft.entries||{}).sort((a,b)=>Number(b.order)-Number(a.order)||Number(a.uid)-Number(b.uid));
+    const entries=wholeBookEntries(worldDraft);
     const entry=worldDraft.entries?.[worldUid],basic=['comment','content','key','keysecondary','constant','vectorized','disable','selective','selectiveLogic','position','order','depth','role'];
     const keys=worldTab==='内容'?['comment','content','key','keysecondary']:worldTab==='触发规则'?basic.filter(k=>!['comment','content','key','keysecondary'].includes(k)):Object.keys({...worldDefaults,...entry}).filter(k=>k!=='uid'&&!basic.includes(k));
-    return title(escapeHtml(worldName),`<button class="lj-soft" data-action="original-options" data-panel="worlds">管理整本书与条目排序</button><button class="lj-soft" data-action="world-export">导出</button><button class="lj-primary" data-action="world-save">保存世界书</button>`)+`<div class="lj-world-workspace"><aside class="lj-entry-nav"><div class="lj-row lj-space"><h3>条目 ${entries.length}</h3><button class="lj-iconbutton" data-action="world-add-entry" aria-label="新建条目">${icon('plus')}</button></div><input id="lj-world-search" type="search" placeholder="搜索条目" value="${escapeHtml(worldSearch)}" aria-label="搜索条目"><div id="lj-world-entries">${entries.filter(e=>`${e.comment} ${e.key?.join(' ')} ${e.content}`.toLowerCase().includes(worldSearch.toLowerCase())).map(e=>`<button class="lj-entry-link ${String(e.uid)===worldUid?'active':''}" data-action="world-entry" data-id="${e.uid}"><span class="lj-entry-dot ${e.disable?'off':''}"></span><div><strong>${escapeHtml(e.comment||'未命名条目')}</strong><small>${escapeHtml(e.constant?'每次都使用':e.vectorized?'按意思触发':(e.key||[]).join(' / ')||'关键词')}</small></div></button>`).join('')}</div></aside><section class="lj-entry-editor"><div class="lj-tabs">${['内容','触发规则','高级设置'].map(t=>`<button class="${worldTab===t?'active':''}" data-action="world-tab" data-tab="${t}">${t}</button>`).join('')}</div>${entry?`<div class="lj-form-grid">${keys.map(k=>worldPropertyField(k,entry[k]??worldDefaults[k])).join('')}</div><div class="lj-form-actions"><button class="lj-soft" data-action="world-copy-entry">复制条目</button><button class="lj-soft" data-action="world-remove-entry">删除条目</button></div>`:'<div class="lj-empty">创建第一个条目</div>'}</section></div>`;
+    return title(escapeHtml(worldName),`<button class="lj-soft" data-action="world-manage">整书管理</button><button class="lj-soft" data-action="world-export">导出</button><button class="lj-primary" data-action="world-save">保存世界书</button>`)+`<div class="lj-world-workspace"><aside class="lj-entry-nav"><div class="lj-row lj-space"><h3>条目 ${entries.length}</h3><button class="lj-iconbutton" data-action="world-add-entry" aria-label="新建条目">${icon('plus')}</button></div><input id="lj-world-search" type="search" placeholder="搜索条目" value="${escapeHtml(worldSearch)}" aria-label="搜索条目"><div id="lj-world-entries">${entries.filter(e=>`${e.comment} ${Array.isArray(e.key)?e.key.join(' '):e.key||''} ${e.content}`.toLowerCase().includes(worldSearch.toLowerCase())).map(e=>`<button class="lj-entry-link ${String(e.uid)===worldUid?'active':''}" data-action="world-entry" data-id="${escapeHtml(e.uid)}"><span class="lj-entry-dot ${e.disable?'off':''}"></span><div><strong>${escapeHtml(e.comment||'未命名条目')}</strong><small>${escapeHtml(e.constant?'每次都使用':e.vectorized?'按意思触发':(Array.isArray(e.key)?e.key.join(' / '):String(e.key||''))||'关键词')}</small></div></button>`).join('')}</div></aside><section class="lj-entry-editor"><div class="lj-tabs">${['内容','触发规则','高级设置'].map(t=>`<button class="${worldTab===t?'active':''}" data-action="world-tab" data-tab="${t}">${t}</button>`).join('')}</div>${entry?`<div class="lj-form-grid">${keys.map(k=>worldPropertyField(k,entry[k]??worldDefaults[k])).join('')}</div><div class="lj-form-actions"><button class="lj-soft" data-action="world-copy-entry">复制条目</button><button class="lj-soft" data-action="world-remove-entry">删除条目</button></div>`:'<div class="lj-empty">创建第一个条目</div>'}</section></div>`;
   }
   let worldHost=null, worldHostRequest;
   function loadRoleWorlds(){
@@ -4405,8 +4691,16 @@ export function releaseThemeSettings() {
   }
   function characterEntries() { return (ctx()?.characters || []).map((c,id) => ({c,id})).filter(({c}) => c && c.avatar); }
   function selected() { return ctx()?.characters?.[ctx()?.characterId]; }
-  function avatar(c) { return c?.avatar ? '/characters/' + encodeURIComponent(c.avatar) : '/img/ai4.png'; }
-  function thumb(c) { try { return ctx().getThumbnailUrl('avatar', c.avatar); } catch (_) { return avatar(c); } }
+  function avatar(c) {
+    const revision=cardCoverRevision.get(c?.avatar);
+    return c?.avatar ? '/characters/'+encodeURIComponent(c.avatar)+(revision?'?t='+revision:'') : '/img/ai4.png';
+  }
+  function thumb(c) {
+    try {
+      const file=ctx().getThumbnailUrl('avatar',c.avatar),revision=cardCoverRevision.get(c.avatar);
+      return revision?file+(file.includes('?')?'&':'?')+'t='+revision:file;
+    }catch(_){return avatar(c);}
+  }
   function plain(text) { const e = D.createElement('div'); e.innerHTML = String(text || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,''); return e.textContent || ''; }
   function description(c) { return plain(c.data?.creator_notes || c.data?.description || c.description || '').replace(/\s+/g,' ').slice(0,180); }
   function tags(c) { return (c.data?.tags || c.tags || []).slice(0,8); }
@@ -4532,16 +4826,835 @@ export function releaseThemeSettings() {
     return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`<article class="lj-character-card" data-action="${route==='creator'?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${route==='creator'?'管理':'进入'} ${escapeHtml(c.name)}"><img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy"><div class="lj-card-gradient"></div><span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span><div class="lj-card-content"><h3>${escapeHtml(c.name)}</h3><div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div><div class="lj-card-stats"><span data-round-avatar="${escapeHtml(c.avatar)}">${roundLabel(c)}</span></div></div></article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
   }
   function homePage(creator=false) {
-    return title(creator?'我的角色':'首页',creator?'<button class="lj-primary" data-action="create-char">新建角色</button><button class="lj-soft" data-action="import-char">导入角色卡</button>':searchBox()) + (creator?'':homeBanner()) + (creator?`<div class="lj-row" style="margin-bottom:20px">${searchBox()}</div>`:'')+cards();
+    return title(creator?'我的角色':'首页',creator?'<button class="lj-soft" data-action="stock-roles">批量管理</button><button class="lj-primary" data-action="create-char">新建角色</button><button class="lj-soft" data-action="import-char">导入角色卡</button>':searchBox()) + (creator?'':homeBanner()) + (creator?`<div class="lj-row" style="margin-bottom:20px">${searchBox()}</div>`:'')+cards();
   }
   function recentPage() {
     return title('最近对话',searchBox('搜索角色或故事'))+`<div class="lj-list">${sortedCharacters(true).map(({c,id})=>`<article class="lj-session-card"><div class="lj-session-head" data-action="toggle-sessions" data-id="${id}" role="button" tabindex="0"><img src="${escapeHtml(thumb(c))}" alt=""><div class="lj-session-info"><h3>${escapeHtml(c.name)}</h3><div class="lj-muted lj-small"><span data-round-avatar="${escapeHtml(c.avatar)}">${roundLabel(c)}</span> · <span data-archive-count="${escapeHtml(c.avatar)}">${preferences().stats[c.avatar]?.chats ?? '—'} 个存档</span></div></div><button class="lj-iconbutton ${preferences().pinned.includes(c.avatar)?'lj-badge':''}" data-action="pin" data-id="${id}" aria-pressed="${preferences().pinned.includes(c.avatar)}" aria-label="${preferences().pinned.includes(c.avatar)?'取消置顶':'置顶'} ${escapeHtml(c.name)}">${icon('pin')}</button><span>⌄</span></div><div class="lj-session-content" data-sessions="${id}" hidden></div></article>`).join('') || '<div class="lj-empty">暂无对话</div>'}</div>`;
   }
-  function worldsPage() {
-    const names=worldBookNames();
-    const bound=selected()?.data?.extensions?.world;
-    return title('世界书','<button class="lj-primary" data-action="world-new">创建与导入</button>') + `<div class="lj-row lj-wrap" style="margin-bottom:20px">${searchBox('搜索世界书名称')}<button class="lj-soft" data-action="native" data-panel="worlds">全局世界书设置</button></div><div class="lj-resource-grid">${names.filter(n=>n.toLowerCase().includes(search.toLowerCase())).map((name,i)=>`<article class="lj-resource"><div class="lj-resource-cover" style="filter:hue-rotate(${(i%4)*12}deg)">${icon('book')}<span>${escapeHtml(name)}</span></div><div class="lj-resource-body"><div class="lj-row lj-space"><h3>${escapeHtml(name)}</h3>${bound===name?'<span class="lj-badge">角色已绑定</span>':''}</div><p>独立世界书资源，按角色、聊天或全局范围管理。</p><div class="lj-row lj-space"><button class="lj-primary" data-action="edit-world" data-name="${escapeHtml(name)}">编辑条目</button></div></div></article>`).join('') || '<div class="lj-empty">暂无世界书，可以创建或导入自己的世界。</div>'}</div>`;
+  const stockEngine=(()=>{
+// The equality token is for detecting edits only, never a substitute for verifying backups.
+function worldSignature(data) {
+    const text = JSON.stringify(data);
+    let a = 0x811c9dc5, b = 0x9e3779b9;
+    for (let i = 0; i < text.length; ++i) {
+        a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+        b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995) ^ (b >>> 15);
+    }
+    return [text.length, a >>> 0, b >>> 0].join('.');
+}
+
+// Build an inventory from native account APIs. Does not activate chats or change settings.
+async function scanInventory({context, worlds, post, focusBooks = null, progress = () => {}}) {
+    const issues = new Set(), limitations = new Set([
+        '酒馆只能列出当前账户接口可见的存档。已删角色留下的独立聊天目录、未登记的群聊文件可能查不到。',
+        '脚本动态调用和未公开的扩展绑定无法全部核实。未找到绑定也可能是独立导入的书，不能据此认定它属于已删角色。',
+    ]);
+    const counts = {characters:0, worlds:0, personas:0, chats:0, groupChats:0, groups:0};
+    const byName = new Map(), byId = new Map(), cards = new Map(), groupMap = new Map();
+    const valid = v => { if (!v) throw Error('无法识别的数据格式'); };
+    const object = d => d && typeof d === 'object' && !Array.isArray(d);
+    const list = d => { valid(Array.isArray(d)); return d; };
+    const values = d => object(d) ? Object.values(d) : list(d);
+    const norm = s => s.trim().normalize('NFC').toLowerCase();
+    const filename = s => typeof s === 'string' && s.trim() && !/[\u0000/\\]/.test(s) && s !== '..' && s !== '.';
+    const validAvatar = s => filename(s) && s.endsWith('.png') && filename(s.replace('.png',''));
+    const missing = new Set();
+    const remember = avatar => {
+        if (!validAvatar(avatar)) { issues.add('旧角色标识无法核实，请先确认。'); return; }
+        if (!cards.has(avatar)) missing.add(avatar);
+    };
+    const sameSet = (a,b) => a.length === b.length && a.every(s => b.includes(s));
+    const notify = text => progress(text);
+    const guard = async (label, fn) => {
+        try { return await fn(); }
+        catch { issues.add(label); return undefined; }
+    };
+    const pool = async (all, fn) => {
+        let index = 0;
+        async function worker() { while (index < all.length) await fn(all[index++]); }
+        await Promise.all(Array.from({length:Math.min(all.length,3)},worker));
+    };
+    const liveNames = () => list(worlds?.world_names ?? context?.getWorldInfoNames?.()).slice();
+    const names = await guard('世界书目录未加载，请等待酒馆加载完成后再试。', liveNames) || [];
+    const liveCards = await guard('角色列表未加载。', () => list(context?.characters).slice()) || [];
+    const liveGroups = await guard('群组列表未加载。', () => list(context?.groups).slice()) || [];
+    notify('正在核对世界书和角色列表');
+    let freshNames;
+    try {
+        freshNames = list(await post('/api/worldinfo/list', {})).map(f => f.file_id ?? f.name);
+        valid(freshNames.every(filename));
+        if (!sameSet(freshNames, names)) issues.add('酒馆中的世界书列表有变化，请刷新后重新检查。');
+    } catch {
+        freshNames = [];
+        // Earlier releases supply only the loaded world_names catalog.
+        limitations.add('当前酒馆未返回独立世界书目录，已核对页面中的书名。若刚导入或改名，请刷新后重新检查。');
+    }
+    for (const name of new Set([...names, ...freshNames])) {
+        if (!filename(name)) { issues.add('有世界书的文件名无法识别。'); continue; }
+        const rec = {name, entries:null, signature:null, refs:new Map(), protect:new Set(), old:new Set(), notes:new Set()};
+        // Hosts sanitize names before loading the file. Different disk names must not resolve to one target.
+        if (/[<>:"|?*\u0000-\u001f\u007f-\u009f]/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ||
+            new TextEncoder().encode(name+'.json').length > 255) rec.protect.add('文件名可能被酒馆改写，请单独核对');
+        byName.set(name,rec);
+        if (!byId.has(norm(name))) byId.set(norm(name),[]);
+        byId.get(norm(name)).push(rec);
+    }
+    for (const books of byId.values()) if (books.length > 1) {
+        for (const book of books) book.protect.add('文件名存在大小写或字符形式冲突');
+    }
+    counts.worlds = byName.size;
+    function add(names, type, label, avatar=null) {
+        if (names == null) return;
+        for (const n of typeof names === 'string' ? [names] : list(names)) {
+            valid(typeof n === 'string');
+            if (!n.trim()) continue;
+            const hits = new Set(byId.get(norm(n)));
+            if (/\.json$/i.test(n)) for (const b of byId.get(norm(n.slice(0,-5))) || []) hits.add(b);
+            for (const b of hits) {
+                if (type === 'protect') b.protect.add(label);
+                else if (n !== b.name || hits.size !== 1) b.protect.add(label + '（书名近似或冲突）');
+                else if (type === 'old') b.old.add(label);
+                else b.refs.set(JSON.stringify([type,avatar,label]), {type,avatar,label});
+            }
+        }
+    }
+    const fields = new Set(['lorebook','lorebooks','world','worlds','worldinfo','worldbook','worldbooks',
+        'worldname','worldnames','lorebookname','lorebooknames','worldbookname','worldbooknames','extrabooks','boundworlds']);
+    function extraLinks(data, skip=[]) {
+        const why = '其他扩展的世界书设置中出现同名';
+        function walk(d, active, root=false) {
+            if (Array.isArray(d)) for (const v of d) walk(v,active);
+            else if (object(d)) {
+                for (const [k,v] of Object.entries(d)) {
+                    if (root && skip.includes(k)) continue;
+                    if (active) add(k,'protect',why);
+                    if (typeof v === 'object' || typeof v === 'string')
+                        walk(v, active || fields.has(k.toLowerCase().replace(/[_-]/g,'')));
+                }
+            } else if (active && typeof d === 'string') add(d,'protect',why);
+        }
+        walk(data,false,true);
+    }
+    const freshCards = await guard('未能核实所有角色，请稍后重新检查。', async () => list(await post('/api/characters/all',{})));
+    const freshGroups = await guard('未能核实所有群组，请稍后重新检查。', async () => list(await post('/api/groups/all',{})));
+    const avatars = a => a.map(c => c?.avatar);
+    const initialAvatars = avatars(liveCards);
+    const groupIds = a => a.map(g => String(g?.id));
+    if (freshCards && !sameSet(avatars(freshCards),avatars(liveCards))) issues.add('角色列表已变化，请刷新后重新检查。');
+    if (freshGroups && !sameSet(groupIds(freshGroups),groupIds(liveGroups))) issues.add('群组列表已变化，请刷新后重新检查。');
+    for (const c of [...liveCards,...(freshCards || [])]) {
+        if (!validAvatar(c?.avatar)) { issues.add('有角色的文件名无法识别。'); continue; }
+        cards.set(c.avatar,c);
+    }
+    const characters = [...cards.values()].map(c => ({avatar:c.avatar,name:String(c.name || c.avatar)}));
+    counts.characters = characters.length;
+    function card(c) {
+        const avatar = c.avatar;
+        const ext = c.data?.extensions || {};
+        valid(object(ext));
+        add(ext.world, 'primary', '角色主书 · ' + avatar, avatar);
+        add(c.world,'primary','旧版角色主书 · ' + avatar, avatar);
+        extraLinks(ext,['world']);
+        if (c.data?.character_book) {
+            const embedded = c.data.character_book.name ? [c.data.character_book.name] : [c.name + "'s Lorebook", c.name + '的世界书'];
+            add(embedded.filter(n => n !== ext.world), 'protect', '现有角色的内置书同名 · ' + avatar);
+        }
+    }
+    await guard('部分页面角色数据无法核对。', () => { for (const c of liveCards) card(c); });
+    await pool([...cards.values()], async c => guard('角色详情未能读取 · ' + c.avatar, async () => {
+        const full = c.shallow || !c.data ? await post('/api/characters/get', {avatar_url:c.avatar}) : c;
+        valid(full?.avatar === c.avatar && !full.shallow && object(full.data));
+        card(full);
+    }));
+    const links = (key,names,type,label) => {
+        valid(typeof key === 'string' && key.trim());
+        const found = characters.filter(c => norm(c.avatar) === norm(key) || norm(c.avatar.replace(/\.[^/.]+$/,'')) === norm(key));
+        if (found.length) for (const c of found) add(names,type,label + ' · ' + c.avatar,c.avatar);
+        else {
+            remember(type === 'story' && key.endsWith('.png') ? key : key + '.png');
+            add(names,'old',label + '原关联的角色已找不到 · ' + key);
+        }
+    };
+    function metadata(meta, type, label, avatar=null) {
+        valid(object(meta));
+        add(meta.world_info,type,label,avatar);
+        extraLinks(meta,['world_info']);
+    }
+    function active() {
+        valid(object(worlds?.world_info));
+        add(list(worlds.selected_world_info),'global','全局启用');
+        const saved = worlds.getWorldInfoSettings?.()?.world_info ?? context.worldInfoSettings?.world_info;
+        for (const info of new Set([worlds.world_info, saved])) {
+            if (info == null) continue;
+            if (!object(info)) { add(info,'global','全局启用'); continue; }
+            add(info.globalSelect,'global','全局启用');
+            for (const it of values(info.charLore ?? [])) links(it.name,it.extraBooks,'extra','角色附加书');
+        }
+        const power = context?.powerUserSettings;
+        valid(object(power) && object(power.persona_descriptions));
+        add(power.persona_description_lorebook,'persona','当前面具');
+        counts.personas = Object.keys(power.persona_descriptions).length;
+        for (const [id,d] of Object.entries(power.persona_descriptions)) {
+            if (typeof d === 'string') continue;
+            valid(object(d));
+            add(d.lorebook,'persona','面具 · ' + (power.personas?.[id] || id));
+        }
+        valid(object(context.extensionSettings));
+        for (const [namespace,prefs] of Object.entries(context.extensionSettings)) {
+            if (!object(prefs)) continue;
+            const theme = ['lanjiu_lumeow_ui','jianshe_theme','jianshe-zhuti'].includes(namespace);
+            if (theme) {
+                for (const store of [prefs.lastChats,prefs.notes,prefs.backgrounds,prefs.stats,prefs.greetingNames]) {
+                    if (object(store)) for (const id of Object.keys(store)) if (id.endsWith('.png')) remember(id);
+                }
+            }
+            if (theme && prefs.stories != null) {
+                valid(object(prefs.stories));
+                for (const [avatar,stories] of Object.entries(prefs.stories)) {
+                    for (const story of values(stories)) if (story != null) {
+                        valid(object(story));
+                        links(avatar,story.world,'story','开场故事');
+                    }
+                }
+            }
+            extraLinks(prefs,theme ? ['stories'] : []);
+        }
+        metadata(context.chatMetadata,context.groupId == null ? 'chat':'group','当前打开的存档',
+            context.groupId == null ? liveCards[context.characterId]?.avatar ?? null : null);
+    }
+    await guard('全局、面具、开场故事或当前存档信息未加载完整。', active);
+    const groupChats = new Map();
+    for (const g of [...liveGroups,...(freshGroups || [])]) await guard('有群组缺少标识、成员或存档列表。', () => {
+        valid(g?.id != null && String(g.id).trim());
+        const id = String(g.id), name = String(g.name || id);
+        const members = list(g.members).slice();
+        valid(members.every(filename));
+        for (const m of members) if (m.endsWith('.png')) remember(m);
+        const prior = groupMap.get(id);
+        if (prior && !sameSet(prior.members,members)) issues.add('群组成员有变化，请刷新后重新检查。');
+        groupMap.set(id,{id,name,members:[...new Set([...(prior?.members || []),...members])]});
+        if (g.chat_metadata != null) metadata(g.chat_metadata,'group','旧版群聊 · ' + name);
+        for (const m of values(g.past_metadata ?? {})) metadata(m,'group','群聊历史存档 · ' + name);
+        const ids = new Set(list(g.chats).map(i => String(i ?? '')));
+        if (g.chat_id != null) ids.add(String(g.chat_id));
+        if (!ids.size && Number(g.chat_size) > 0) issues.add('群聊存档缺少标识 · ' + name);
+        for (const key of ids) {
+            if (!filename(key)) { issues.add('群聊存档缺少标识 · ' + name); continue; }
+            groupChats.set(key,name);
+        }
+    });
+    const groups = [...groupMap.values()];
+    counts.groups = groups.length;
+    notify('正在核对单聊和群聊存档');
+    const chatKey = (avatar,file) => JSON.stringify([avatar,file]);
+    const archiveId = f => f?.file_id || (typeof f?.file_name === 'string' && f.file_name.replace(/\.jsonl$/i,''));
+    const checked = new Set(), visible = new Set();
+    const recent = await guard('未能核查全部可见存档，包括无角色存档。', async () =>
+        list(await post('/api/chats/recent',{metadata:true})));
+    for (const f of recent || []) await guard('有存档缺少标识或无法核对绑定。', () => {
+        const id = archiveId(f);
+        valid(filename(id));
+        const isGroup = f.group != null;
+        const avatar = f.avatar ?? null;
+        if (avatar) remember(avatar);
+        if (isGroup && !groupChats.has(id)) groupChats.set(id,groupMap.get(String(f.group))?.name || '其他群聊');
+        const key = isGroup ? chatKey(null,id) : chatKey(avatar || '',id);
+        visible.add(key);
+        if (f.chat_metadata != null) {
+            metadata(f.chat_metadata,isGroup ? 'group' : 'chat',isGroup ? '群聊存档 · ' + groupChats.get(id) : '单聊存档 · ' + (avatar || '无角色'), avatar);
+            checked.add(key);
+        } else if (!avatar && !isGroup) issues.add('有无角色存档未返回绑定信息。');
+    });
+    function archiveHeader(response,type,label,avatar=null) {
+        const first = list(response)[0];
+        valid(object(first));
+        if (first.chat_metadata != null) metadata(first.chat_metadata,type,label,avatar);
+        else if ('mes' in first || 'name' in first || 'character_name' in first || 'user_name' in first) {
+            limitations.add('部分旧存档没有独立绑定信息，建议在清理前单独确认。');
+        } else valid(false);
+    }
+    let done = 0;
+    const targets = [...cards.values(), ...Array.from(missing,avatar => ({avatar,missing:true}))];
+    counts.retainedChecks = missing.size;
+    await pool(targets, async c => guard('无法核对角色存档 · ' + c.avatar, async () => {
+        const avatar = c.avatar;
+        const data = await post('/api/characters/chats',{avatar_url:avatar,simple:true});
+        if (data?.error) {
+            if (recent && (c.missing || c.chat_size === 0) && !recent.some(f => f?.avatar === avatar)) {
+                if (c.missing) {
+                    limitations.add('部分旧角色的存档目录不存在或无法访问，清理前请核实保留的聊天。');
+                    return;
+                }
+                limitations.add('有零聊天记录的角色未返回存档目录，已交叉核对可见记录。');
+                return;
+            }
+            valid(false);
+        }
+        const files = values(data);
+        if (!files.length && Number(c.chat_size) > 0) issues.add('有聊天数据但未列出存档 · ' + avatar);
+        for (const file of files) {
+            const id = archiveId(file);
+            if (!filename(id)) { issues.add('单聊存档缺少标识 · ' + avatar); continue; }
+            const key = chatKey(avatar,id);
+            visible.add(key);
+            if (checked.has(key)) continue;
+            await guard('单聊存档头无法读取 · ' + avatar, async () => {
+                const label = '单聊存档 · ' + avatar;
+                if (file.chat_metadata != null) metadata(file.chat_metadata,'chat',label,avatar);
+                else archiveHeader(await post('/api/chats/get',{avatar_url:avatar,file_name:id}),'chat',label,avatar);
+                checked.add(key);
+            });
+        }
+        notify('正在核对角色存档 ' + (++done) + ' / ' + targets.length);
+    }));
+    await pool([...groupChats],async ([id,name]) => guard('无法核对群聊存档 · ' + name, async () => {
+        const key = chatKey(null,id);
+        visible.add(key);
+        if (checked.has(key)) return;
+        archiveHeader(await post('/api/chats/group/get',{id}),'group','群聊存档 · ' + name);
+        checked.add(key);
+    }));
+    if ([...visible].some(k => !checked.has(k))) issues.add('部分存档缺少绑定数据，暂不清理。');
+    counts.groupChats = groupChats.size;
+    counts.chats = visible.size - groupChats.size;
+    done = 0;
+    const inspectBooks = [...byName.values()].filter(book=>!focusBooks||focusBooks.includes(book.name));
+    await pool(inspectBooks, async book => guard('无法读取世界书 · ' + book.name, async () => {
+        const d = await post('/api/worldinfo/get',{name:book.name});
+        const entries = values(d.entries);
+        book.entries = entries.length;
+        book.signature = worldSignature(d);
+        if (d.originalData) book.notes.add('有原始导入数据，无法据此确认原角色');
+        for (const entry of entries) {
+            valid(object(entry));
+            const filter = entry.characterFilter || entry.character_filter;
+            if (filter?.names?.length || filter?.tags?.length) book.protect.add('含角色或标签筛选条件');
+        }
+        notify('正在核对世界书 ' + (++done) + ' / ' + inspectBooks.length);
+    }));
+    await guard('核查期间重新读取绑定失败。', () => {
+        if (!sameSet(liveNames(),names) || !sameSet(avatars(context.characters),initialAvatars)) {
+            issues.add('核查期间角色或书目已变化，请重新检查。');
+        }
+        for (const c of context.characters) card(c);
+        active();
+        if (missing.size !== counts.retainedChecks) issues.add('核查期间旧角色线索有变化，请重新检查。');
+    });
+    const complete = !issues.size;
+    const rows = inspectBooks.map(b => {
+        const refs = [...b.refs.values()].sort((x,y) => x.label.localeCompare(y.label) || x.type.localeCompare(y.type));
+        const avatars = [...new Set(refs.filter(r => ['primary','extra','story'].includes(r.type)).map(r => r.avatar))];
+        const persistent = !!b.protect.size || !!(refs.length && b.old.size) || refs.some(r => ['global','persona','chat','group'].includes(r.type));
+        const status = refs.length ? 'linked' : !complete ? 'incomplete' : b.protect.size ? 'protected' : b.old.size ? 'historical' : 'unknown';
+        return {name:b.name, entries:b.entries, signature:b.signature, status, eligible:complete && !refs.length && !persistent,
+            avatars, persistent, refs, references:refs.map(r => r.label), hints:[...b.protect,...b.old,...b.notes].sort()};
+    });
+    return {complete,issues:[...issues],limitations:[...limitations],counts,groups,characters,rows};
+}
+
+// Account-local backups. Keep large binary data out of settings and off the chat timeline.
+const backupKey = 'jianshe_world_backups';
+const backupCrcTable = Uint32Array.from({ length: 256 }, (_, n) => {
+    for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n;
+});
+function backupCrc(bytes) {
+    let n = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) n = backupCrcTable[(n ^ bytes[i]) & 255] ^ (n >>> 8);
+    return (n ^ 0xffffffff) >>> 0;
+}
+function validBackupName(name) {
+    return typeof name === 'string' && !!name.trim() && !/[\\/\x00-\x1f\x7f]/.test(name) && !/^\.{1,2}$/.test(name);
+}
+function verifyBackupCard(bytes) {
+    // Require the full PNG, including a usable card payload, never just a portrait.
+    const bad = () => { throw Error('角色卡图片缺少有效的角色资料或已损坏，请先单独导出检查。'); };
+    if (![137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) bad();
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let pixels = false, ended = false, payload = null, isV3 = false;
+    for (let i = 8; i + 12 <= bytes.length;) {
+        const end = i + 8 + view.getUint32(i);
+        if (end + 4 > bytes.length || backupCrc(bytes.subarray(i+4,end)) !== view.getUint32(end)) bad();
+        const kind = String.fromCharCode(...bytes.subarray(i+4, i+8));
+        if (i === 8 && (kind !== 'IHDR' || end - i !== 21)) bad();
+        if (kind === 'IDAT' && end > i + 8) pixels = true;
+        if (kind === 'tEXt' && !isV3) {
+            const text = bytes.subarray(i+8, end), pos = text.indexOf(0);
+            if (pos > 0 && pos <= 5) {
+                const key = String.fromCharCode(...text.subarray(0, pos)).toLowerCase();
+                if (key === 'ccv3' || (!payload && key === 'chara')) {
+                    payload = text.subarray(pos + 1);
+                    isV3 = key === 'ccv3';
+                }
+            }
+        }
+        if (kind === 'IEND') { ended = true; break; }
+        i = end + 4;
+    }
+    if (!pixels || !ended || !payload) bad();
+    try {
+        const raw = atob(new TextDecoder().decode(payload));
+        const arr = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+        const card = JSON.parse(new TextDecoder().decode(arr));
+        if (!(card?.name || card?.data?.name)) bad();
+    } catch { bad(); }
+}
+function backupBase64(bytes) {
+    const parts = [];
+    // Chunk boundaries are multiples of three so intermediate fragments have no padding.
+    for (let i = 0; i < bytes.length; i += 12288)
+        parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 12288))));
+    return parts.join('');
+}
+async function backupRequest(context, path, payload) {
+    const options = {headers: context.getRequestHeaders(), mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store'};
+    if (payload) Object.assign(options, {method:'POST', body:JSON.stringify(payload)});
+    try {
+        const response = await fetch(path, options);
+        if (!response.ok) throw Error();
+        return payload ? await response.json() : new Uint8Array(await response.arrayBuffer());
+    } catch {
+        throw Error('酒馆无法读写或验证备份，请检查网络、剩余空间和文件权限。');
+    }
+}
+function validBackupRecord(r) {
+    return r && validBackupName(r.name) && typeof r.file === 'string' && /^jianshe-[0-9a-f]{32}\.(png|json)$/.test(r.file)
+        && ((r.kind === 'world' && r.file.endsWith('.json')) || (r.kind === 'character' && r.file.endsWith('.png') && /\.png$/i.test(r.name)))
+        && Number.isSafeInteger(r.time) && Number.isSafeInteger(r.bytes) && r.bytes > 0 && Number.isInteger(r.crc);
+}
+function listBackups(context) {
+    const records = context?.extensionSettings?.[backupKey];
+    return Array.isArray(records) ? records.filter(validBackupRecord).map(r => ({...r})).sort((a,b) => b.time - a.time) : [];
+}
+async function readBackup(context, record) {
+    if (!validBackupRecord(record) || !listBackups(context).some(r => r.file === record.file && r.name === record.name && r.crc === record.crc))
+        throw Error('当前账号找不到这份备份。');
+    const bytes = await backupRequest(context, '/user/files/' + record.file);
+    if (bytes.length !== record.bytes || backupCrc(bytes) !== record.crc) throw Error('备份内容已改变，无法导出。');
+    return new Blob([bytes], { type:record.kind === 'world' ? 'application/json' : 'image/png' });
+}
+async function persistBackupIndex(context, records) {
+    const settings = context.extensionSettings;
+    settings[backupKey] = [...records, ...(settings[backupKey] || [])];
+    const events = context.eventSource, signal = (context.eventTypes || context.event_types)?.SETTINGS_UPDATED;
+    const listen = signal && events?.on && events?.removeListener;
+    let finish, timer;
+    const saved = new Promise(resolve => {
+        finish = () => resolve();
+        if (listen) events.on(signal, finish);
+        timer = setTimeout(finish, listen ? 5000 : 1800);
+    });
+    try { context.saveSettingsDebounced(); await saved; }
+    finally {
+        clearTimeout(timer);
+        if (listen) events.removeListener(signal, finish);
+    }
+    // A successful upload alone does not guarantee the account can find it after a reload.
+    let stored;
+    try {
+        const res = await backupRequest(context, '/api/settings/get', {});
+        stored = (typeof res.settings === 'string' ? JSON.parse(res.settings) : res.settings)?.extension_settings?.[backupKey];
+    } catch { stored = null; }
+    if (!Array.isArray(stored) || records.some(r => !stored.some(s => validBackupRecord(s) && r.file === s.file && r.name === s.name && r.crc === s.crc && r.bytes === s.bytes)))
+        throw Error('酒馆未保存备份清单，请先检查设置是否可以正常保存。');
+}
+async function createBackups(context, { avatars = [], worlds = [], progress = () => {} } = {}) {
+    if (!context?.extensionSettings || !context.saveSettingsDebounced || !context.getRequestHeaders ||
+        (context.extensionSettings[backupKey] != null && !Array.isArray(context.extensionSettings[backupKey])))
+        throw Error('当前酒馆无法保存备份清单。');
+    const tasks = [...avatars.map(name => ({kind:'character',name})), ...worlds.map(({name,data}) => ({kind:'world',name,data}))];
+    const records = [];
+    try {
+        for (const {kind,name,data} of tasks) {
+            progress('正在备份并核对 ' + (records.length + 1) + ' / ' + tasks.length);
+            const isCard = kind === 'character';
+            if (!validBackupName(name) || (isCard && (!/\.png$/i.test(name) || /%[a-f0-9]{2}/i.test(name)))) throw Error('无法识别要备份的文件名。');
+            if (!isCard && (!data?.entries || typeof data.entries !== 'object')) throw Error('世界书内容读取失败。');
+            const bytes = isCard ? await backupRequest(context, '/characters/' + encodeURIComponent(name)) : new TextEncoder().encode(JSON.stringify(data));
+            if (isCard) verifyBackupCard(bytes);
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+            const file = 'jianshe-' + id + (isCard ? '.png' : '.json');
+            const result = await backupRequest(context, '/api/files/upload', {name:file, data:backupBase64(bytes)});
+            const path = '/user/files/' + file;
+            if (result?.path !== path && result?.path !== path.slice(1)) throw Error('酒馆返回的备份位置不正确。');
+            const saved = await backupRequest(context, path);
+            if (bytes.length !== saved.length || !bytes.every((v,i) => v === saved[i])) throw Error('备份与原文件不一致，请检查剩余空间。');
+            records.push({kind, name, file, time: Date.now(), bytes: bytes.length, crc:backupCrc(bytes)});
+        }
+    } finally {
+        if (records.length) await persistBackupIndex(context, records);
+    }
+    return records;
+}
+
+    return {scanInventory,worldSignature,listBackups,readBackup,createBackups};
+  })();
+  // World resources use the active account only. An inventory is never a delete job.
+  let resourceBusy=false;
+  const stockLabel={linked:'正在使用',protected:'需保留核对',unknown:'未发现绑定',historical:'有旧关联',incomplete:'未查全'};
+  function worldsPage(){
+    const query=search.trim().toLowerCase(), names=worldBookNames().filter(n=>n.toLowerCase().includes(query));
+    const op=(action,label,name,cls='')=>`<button class="${cls}" data-action="stock-${action}" data-name="${escapeHtml(name)}">${label}</button>`;
+    return title('世界书','<button class="lj-primary" data-action="world-new">创建与导入</button>')+
+      `<div class="lj-stock-tools">${searchBox('搜索世界书名称')}<button class="lj-soft" data-action="stock-scan">检查未关联</button><button class="lj-soft" data-action="native" data-panel="worlds">全局设置</button><button class="lj-soft" data-action="stock-backups">备份记录</button></div>
+      <div class="lj-stock-catalog">${names.map(name=>{
+        const n=escapeHtml(name),bound=selected()?.data?.extensions?.world===name;
+        return `<article><button class="lj-stock-heading" data-action="edit-world" data-name="${n}"><i>${icon('book')}</i><strong>${n}${bound?'<small>当前角色主书</small>':''}</strong>${icon('edit')}</button>
+        <div>${op('rename','改名',name)}${op('duplicate','复制',name)}${op('export','导出',name)}${op('delete','删除',name,'lj-stock-risk')}</div></article>`;
+      }).join('')||'<p class="lj-muted">没有找到世界书</p>'}</div>`;
   }
+  function stockSheet(title){
+    const owner=ctx().extensionSettings;
+    const layer=modal(title,'','660px');layer.classList.add('lj-stock');
+    const body=layer.querySelector('.lj-modal-content');
+    function busy(flag){layer.querySelectorAll('header [data-action="close-modal"]').forEach(b=>b.disabled=flag);}
+    function draw(content,foot='',top=''){
+      body.innerHTML=(top?'<div class="lj-stock-tools">'+top+'</div>':'')+'<div class="lj-stock-scroll">'+content+'</div>'+(foot?'<footer>'+foot+'</footer>':'');
+    }
+    function progress(text){
+      if(!body.querySelector('[data-progress]'))draw('<p data-progress role="status"></p>');
+      body.querySelector('[data-progress]').textContent=text;
+    }
+    const visible=()=>layer.isConnected&&visibleDialog()===layer&&!disposed;
+    const close=()=>{if(visible())closeDialog(layer);};
+    const setTitle=t=>{layer.querySelector('.lj-modal-header strong').textContent=t;layer.querySelector('[role="dialog"]').setAttribute('aria-label',t);};
+    return {owner,layer,body,busy,draw,progress,visible,close,setTitle};
+  }
+  const stockButton=(key,text,cls='lj-soft')=>`<button type="button" class="${cls}" data-stock="${key}">${text}</button>`;
+  function stockNotes(report){
+    return `${report.issues.length?`<p class="lj-stock-risk">有项目未查全，暂停删除世界书。<br>${report.issues.map(escapeHtml).join('<br>')}</p>`:''}
+      <details><summary>核查范围与限制</summary>${report.limitations.map(x=>'<p>'+escapeHtml(x)+'</p>').join('')}</details>`;
+  }
+  function stockList(items){return '<ul>'+items.map(x=>'<li>'+escapeHtml(x)+'</li>').join('')+'</ul>';}
+  function stockWhy(row){return [...row.references,...row.hints].join('、')||'可能是独立导入的书，请核对后再选择。';}
+  function stockRow(row,i,selectable,checked=false){
+    return `<label class="lj-stock-item">${selectable?`<input type="checkbox" data-key="${i}" ${checked?'checked':''}>`:icon('book')}
+    <span><strong>${escapeHtml(row.name)}</strong><small>${row.entries??'未知'} 条 · ${stockLabel[row.status]}　${escapeHtml(stockWhy(row))}</small></span></label>`;
+  }
+  async function stockScan(sheet,focusBooks){
+    const current=ctx(), worlds=await loadRoleWorlds();
+    if(sheet.owner&&current.extensionSettings!==sheet.owner)throw Error('账号已切换，请关闭窗口后重新检查。');
+    if(!worlds)throw Error('世界书还没加载完成，请稍后重试。');
+    const result=await stockEngine.scanInventory({context:current,worlds,focusBooks,post,progress:sheet.progress});
+    if(!sheet.visible()||ctx().extensionSettings!==current.extensionSettings)throw Error('页面或账户已切换，请重新核查。');
+    return result;
+  }
+  function stockFailure(sheet,error,done=[]){
+    if(!sheet.visible())return;
+    sheet.setTitle('操作已停止');
+    sheet.draw(`<p role="alert">${escapeHtml(error?.message||'没有完成，请刷新后重试。')}</p>`+
+      (done.length?'<p>已确认完成</p>'+stockList(done):'')+'<small>可在世界书的「备份记录」中查看已留存的文件。请重新检查实际列表后再操作。</small>',stockButton('exit','知道了'));
+    sheet.body.querySelector('[data-stock="exit"]').onclick=sheet.close;
+  }
+  function stockBackups(){
+    const sheet=stockSheet('备份记录'),records=stockEngine.listBackups(ctx());
+    sheet.draw(`<p>备份存在当前酒馆账号的文件中。下载后，在「我的角色」导入角色卡，或在「世界书」导入书。恢复前请检查同名文件，聊天不包含在卡片中。</p>`+
+      (records.map((r,i)=>`<div class="lj-stock-item"><span><strong>${escapeHtml(r.name)}</strong><small>${r.kind==='world'?'世界书':'角色卡'} · ${escapeHtml(new Date(r.time).toLocaleString())}</small></span><button class="lj-soft" data-backup="${i}">下载</button></div>`).join('')||'<small>还没有备份。</small>'));
+    sheet.body.onclick=async e=>{
+      const b=e.target.closest('[data-backup]');if(!b||b.disabled)return;
+      b.disabled=true;
+      try{
+        const r=records[b.dataset.backup], blob=await stockEngine.readBackup(ctx(),r);
+        if(sheet.visible())downloadData(r.kind==='world'?r.name+'.json':r.name,blob);
+      }catch(error){toast(error.message);}finally{b.disabled=false;}
+    };
+  }
+  // Only confirmed, exclusive card books are suggested. A retained chat always wins.
+  function stockPlan(report,avatars){
+    const chosen=new Set(avatars);
+    const related=report.rows.filter(r=>r.avatars.some(a=>chosen.has(a)));
+    const possible=related.filter(r=>report.complete&&!r.persistent&&r.avatars.every(a=>chosen.has(a)));
+    const suggested=possible.filter(r=>r.avatars.length===1&&r.refs.some(x=>x.type==='primary')&&!r.hints.some(s=>s.includes('原关联')));
+    return {possible,suggested,kept:related.filter(r=>!possible.includes(r))};
+  }
+  function stockValidate(report,initial,avatars,names){
+    if(!report.complete&&names.length)throw Error('还有绑定未能核实，世界书暂不删除。');
+    const sameRole=(c)=>initial.characters.some(x=>x.avatar===c.avatar&&x.name===c.name);
+    if(avatars.some(id=>!report.characters.some(c=>c.avatar===id&&sameRole(c))))throw Error('角色列表有变化，请重新选择。');
+    const candidates=avatars.length?stockPlan(report,avatars).possible:report.rows.filter(r=>r.eligible);
+    for(const name of names){
+      const before=initial.rows.find(r=>r.name===name),now=candidates.find(r=>r.name===name);
+      if((!avatars.length&&!before?.eligible)||!now||!now.signature||before?.signature!==now.signature||JSON.stringify([...now.references].sort())!==JSON.stringify([...before.references].sort()))
+        throw Error('《'+name+'》的内容或绑定有变化，请重新核查。');
+    }
+  }
+  function stockStart(sheet){
+    if(sheet.owner&&ctx().extensionSettings!==sheet.owner)throw Error('账号已切换，请关闭窗口后重新检查。');
+    if(resourceBusy||chatTransitionBusy()||chatWriteDepth||openingStory||branchBusy||archiveBusy||ctx().streamingProcessor||!sheet.visible())
+      throw Error('请等当前操作完成，再重新核查。');
+    resourceBusy=true;sheet.busy(true);
+  }
+  function stockFinish(sheet){resourceBusy=false;sheet.busy(false);}
+  async function stockRead(name,expected){
+    const data=await post('/api/worldinfo/get',{name});
+    if(!data||!data.entries||typeof data.entries!=='object'||(expected&&stockEngine.worldSignature(data)!==expected))
+      throw Error('《'+name+'》的内容已变化或无法读取。');
+    return data;
+  }
+  async function stockDeleteOne(name,data,guard=()=>{}){
+    const host=await loadRoleWorlds();
+    if(!host?.deleteWorldInfo)throw Error('酒馆没有提供删除世界书的接口。');
+    if(!worldBookNames().includes(name)||JSON.stringify(await stockRead(name))!==JSON.stringify(data))
+      throw Error('《'+name+'》刚刚有变化，已停止。');
+    guard();
+    if(!await host.deleteWorldInfo(name)||worldBookNames().includes(name))throw Error('未确认《'+name+'》已删除，请刷新后核对。');
+  }
+  async function stockExecute(sheet,initial,avatars,names){
+    if(resourceBusy||!sheet.visible())return;
+    const done=[];
+    try{stockStart(sheet);}catch(e){toast(e.message);return;}
+    try{
+      sheet.setTitle('正在核对并备份');
+      sheet.progress('正在复查所选内容…');
+      const host=await chatHost(),w=await loadRoleWorlds();
+      if(avatars.length&&typeof host.deleteCharacter!=='function')throw Error('当前酒馆不支持批量删除，请先升级酒馆。');
+      if(names.length&&typeof w?.deleteWorldInfo!=='function')throw Error('当前酒馆不支持删除世界书。');
+      const account=ctx().extensionSettings;
+      const guard=()=>{if(!sheet.visible()||ctx().extensionSettings!==account||host.isChatSaving||host.is_send_press||ctx().streamingProcessor)throw Error('账户、页面或聊天状态已变更，操作已停止。');};
+      const before=await stockScan(sheet,names);guard();stockValidate(before,initial,avatars,names);
+      const copies=[];
+      for(const name of names)copies.push({name,data:await stockRead(name,before.rows.find(r=>r.name===name).signature)});
+      guard();
+      const saved=await stockEngine.createBackups(ctx(),{avatars,worlds:copies,progress:sheet.progress});guard();
+      if(saved.length!==avatars.length+names.length)throw Error('备份数量不符，操作已停止。');
+      stockValidate(await stockScan(sheet,names),initial,avatars,names);guard();
+      if(avatars.length){
+        sheet.progress('正在移除角色，保留聊天存档…');
+        // The native boolean means at least one succeeded, so verify each avatar afterward.
+        await host.deleteCharacter(avatars.slice(),{deleteChats:false});
+        const left=await post('/api/characters/all',{});
+        if(!Array.isArray(left)||left.some(c=>!c?.avatar))throw Error('未能核对角色列表，已保留世界书。');
+        const missed=[];
+        for(const id of avatars){
+          if(left.some(c=>c.avatar===id))missed.push(id);
+          else done.push('角色 · '+id);
+        }
+        if(missed.length)throw Error('以下角色仍在，未继续删除世界书。'+missed.join('、'));
+        if(names.length){
+          const after=await stockScan(sheet,names);guard();
+          if(!after.complete||names.some(name=>!after.rows.some(r=>r.name===name&&r.eligible)))
+            throw Error('角色已处理，但仍有绑定或未查全的项目。已保留世界书。');
+        }
+      }
+      for(const [index,{name,data}] of copies.entries()){
+        if(index){
+          // Re-check bindings after the host events from each preceding deletion.
+          const fresh=await stockScan(sheet,[name]);
+          if(!fresh.complete||!fresh.rows.some(r=>r.name===name&&r.eligible))throw Error('《'+name+'》出现新绑定或未查全，剩余项目已保留。');
+        }
+        guard();
+        sheet.progress('正在处理《'+name+'》');
+        await stockDeleteOne(name,data,guard);
+        done.push('世界书 · '+name);
+      }
+      sheet.setTitle('已处理');
+      sheet.draw('<p>已备份并删除以下项目。聊天存档已保留。</p>'+stockList(done),stockButton('exit','完成','lj-primary'));
+      sheet.body.querySelector('[data-stock="exit"]').onclick=sheet.close;
+    }catch(error){stockFailure(sheet,error,done);}
+    finally{
+      stockFinish(sheet);
+      if(avatars.length&&route==='workspace'&&workspaceKey==='characters'&&!ctx().characters.some(c=>c?.avatar===avatars[0])){
+        const previous=pageTrail.at(-1);
+        if(previous?.route==='creator'){search=previous.search;pageTrail.pop();}
+        route='creator';navigationRevision++;toolOrigin=null;
+      }
+      render();
+    }
+  }
+  function stockConfirm(sheet,report,avatars,names,back){
+    if(!avatars.length&&!names.length)return;
+    sheet.setTitle('确认删除');
+    const warning=avatars.length?'<p>将退出当前聊天。保留所有聊天文件，删卡后无法从原角色入口打开。备份只含卡片和书，插件设置、标签和附件关联可能随删卡清除。</p>':'';
+    const groups=report.groups.filter(g=>g.members.some(m=>avatars.includes(m))).map(g=>g.name);
+    const details=names.length===1&&!avatars.length?stockRow(report.rows.find(r=>r.name===names[0]),0,false):'';
+    sheet.draw(warning+(groups.length?'<p class="lj-stock-risk">以下群聊将缺少成员</p>'+stockList(groups):'')+
+      (avatars.length?'<strong>角色卡 · '+avatars.length+' 张</strong>'+stockList(avatars):'')+
+      (names.length?'<strong>世界书 · '+names.length+' 本</strong>'+(details||stockList(names))+'<p>独立导入的书和旧角色留下的聊天文件也可能用到这些书，请核对书名。</p>':'')+
+      '<p>先备份，验证后再删除。备份失败会停止。操作期间请勿在其他页面改动这些角色或世界书。</p>',
+      stockButton('cancel','取消')+stockButton('confirm','备份并删除','lj-stock-danger'));
+    sheet.body.querySelector('[data-stock="cancel"]').onclick=back;
+    sheet.body.querySelector('[data-stock="confirm"]').onclick=()=>stockExecute(sheet,report,avatars,names);
+  }
+  function stockPickRoles(sheet,report,avatars,goBack){
+    sheet.setTitle('核对关联世界书');
+    const plan=stockPlan(report,avatars), chosen=new Set(plan.suggested);
+    const paint=()=>{
+      sheet.setTitle('核对关联世界书');
+      sheet.draw(`<strong>将移除 ${avatars.length} 张角色卡，保留聊天</strong>${stockList(avatars)}${stockNotes(report)}
+      <h3>同时删除的世界书</h3><p>默认勾选只绑定到这张卡的主书。取消勾选就会保留。</p>
+      ${plan.possible.map((r,i)=>stockRow(r,i,true,chosen.has(r))).join('')||'<small>没有符合条件的书。</small>'}
+      ${plan.kept.length?'<h3>以下世界书会保留</h3>'+plan.kept.map(r=>stockRow(r,0,false)).join(''):''}`,
+      stockButton('cancel','取消')+stockButton('review','核对清单','lj-primary'));
+      sheet.body.querySelectorAll('[data-key]').forEach(el=>el.onchange=()=>{const r=plan.possible[el.dataset.key];el.checked?chosen.add(r):chosen.delete(r);});
+      sheet.body.querySelector('[data-stock="cancel"]').onclick=goBack;
+      sheet.body.querySelector('[data-stock="review"]').onclick=()=>stockConfirm(sheet,report,avatars,[...chosen].map(r=>r.name),paint);
+    };paint();
+  }
+  // A phone inventory can only add protection. It never enables or selects a book.
+  function stockPhoneGuard(report,file){
+    if(!report.complete||file?.format!=='js-world-protect-1'||!Array.isArray(file.books)||file.books.length!==report.rows.length)
+      throw Error('清单不完整或书目不同，请重新生成清单。');
+    const byName=new Map(file.books.map(b=>[b?.name,b]));
+    if(byName.size!==report.rows.length||report.rows.some(r=>{
+      const b=byName.get(r.name);
+      return !b||typeof b.keep!=='boolean'||!r.signature||r.signature!==b.signature;
+    }))throw Error('清单与当前书目或内容不一致，请在当前账号重新核查。');
+    const rows=report.rows.map(r=>(!r.eligible||!byName.get(r.name).keep)?r:
+      {...r,eligible:false,persistent:true,status:'protected',hints:[...r.hints,'手机核查发现关联']});
+    return {...report,rows,phoneChecked:true};
+  }
+  function stockPicker(sheet,report,roles){
+    const all=roles?report.characters:report.rows.slice().sort((a,b)=>Number(b.eligible)-Number(a.eligible)||Number(b.status==='historical')-Number(a.status==='historical'));
+    const selectedKeys=new Set(),id=r=>roles?r.avatar:r.name;
+    const selectable=r=>roles||r.eligible;
+    const available=all.filter(selectable).length;
+    const unit=roles?'张':'本';
+    let query='',filter=roles||!available?'all':'available';
+    function paint(){
+      const hint=roles?'请选择要删除的角色。下一步可核对关联世界书。':'未发现绑定的书也可能是你单独导入的。删除前请核对旧存档，拿不准的先保留。';
+      const filters=roles?'':`<select data-filter aria-label="筛选世界书"><option value="available">可核对 (${available})</option><option value="kept">保留 (${all.length-available})</option><option value="all">全部 (${all.length})</option></select>`;
+      sheet.setTitle(roles?'批量管理角色':'检查未关联世界书');
+      const phone=roles||!report.complete?'':report.phoneChecked?'<p class="lj-stock-verified">已合并手机清单，本次检查额外保护 '+report.rows.filter(r=>r.hints.includes('手机核查发现关联')).length+' 本</p>':
+        '<details><summary>核对手机里的旧存档</summary><p>如你已用手机核查工具生成保护清单，可在这里载入。它只会增加保留项，不会自动勾选或删除。</p>'+stockButton('protect','载入保护清单')+'</details>';
+      sheet.draw(`<p>${hint}</p>`+phone+stockNotes(report)+'<div data-results></div>',
+        stockButton('none','清空选择')+stockButton('next','核对清单','lj-primary'),
+        `<input type="search" data-search placeholder="搜索${roles?'角色':'书名或关联'}" aria-label="搜索${roles?'角色':'世界书'}">${filters}
+        <div class="lj-stock-meter"><span aria-live="polite"></span>${stockButton('all','选中本页')}</div>`);
+      const get=k=>sheet.body.querySelector(k),box=get('[data-results]'),input=get('[data-search]'),select=get('[data-filter]');
+      const load=get('[data-stock="protect"]');
+      if(load)load.onclick=()=>chooseLibraryFile('.json,application/json',async file=>{
+        const invalid='请使用本次生成的手机保护清单。';
+        if(!file.size||file.size>8*1024*1024)throw Error(invalid);
+        let data;try{data=JSON.parse(await file.text());}catch{throw Error(invalid);}
+        if(sheet.visible()&&load.isConnected)stockPicker(sheet,stockPhoneGuard(report,data),false);
+      });
+      const next=get('[data-stock="next"]'),clear=get('[data-stock="none"]'),pick=get('[data-stock="all"]');
+      let visible=[];
+      const status=()=>{
+        const shown=visible.filter(r=>selectedKeys.has(id(r))).length;
+        get('.lj-stock-meter span').textContent='共 '+visible.length+unit+' · 已选 '+selectedKeys.size+unit+(shown<selectedKeys.size?'（含筛选外 '+(selectedKeys.size-shown)+unit+'）':'');
+        next.disabled=!selectedKeys.size;
+        clear.disabled=!selectedKeys.size;
+        pick.disabled=!visible.some(r=>selectable(r)&&!selectedKeys.has(id(r)));
+      };
+      const refresh=()=>{
+        const term=query.trim().toLocaleLowerCase();
+        visible=all.filter(r=>(filter==='all'||(filter==='available' ? r.eligible : !r.eligible))&&
+          (r.name+' '+(roles?r.avatar:[...r.references,...r.hints].join(' '))).toLocaleLowerCase().includes(term));
+        box.innerHTML=visible.map((r,i)=>{
+          const checked=selectedKeys.has(id(r));
+          if(!roles)return stockRow(r,i,r.eligible,checked);
+          return `<label class="lj-stock-item"><input type="checkbox" data-key="${i}" ${checked?'checked':''}>
+            <img src="${escapeHtml(thumb(r))}" loading="lazy" alt=""><span><strong>${escapeHtml(r.name)}</strong><small>${escapeHtml(r.avatar)}</small></span></label>`;
+        }).join('')||'<p>没有符合条件的项目</p>';
+        status();
+      };
+      input.value=query;input.oninput=()=>{query=input.value;refresh();};
+      if(select){select.value=filter;select.onchange=()=>{filter=select.value;refresh();};}
+      box.onchange=e=>{
+        const el=e.target.closest('input[data-key]');if(!el)return;
+        const row=visible[el.dataset.key];if(!row||!selectable(row))return;
+        el.checked?selectedKeys.add(id(row)):selectedKeys.delete(id(row));status();
+      };
+      pick.onclick=()=>{for(const row of visible)if(selectable(row))selectedKeys.add(id(row));refresh();};
+      clear.onclick=()=>{selectedKeys.clear();refresh();};
+      next.onclick=()=>{
+        if(!selectedKeys.size)return;
+        if(roles)stockPickRoles(sheet,report,[...selectedKeys],paint);
+        else stockConfirm(sheet,report,[],[...selectedKeys],paint);
+      };
+      refresh();
+    }
+    paint();
+  }
+  async function checkStockName(name){
+    if(!name||/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/.test(name)||/[. ]$/.test(name)||/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name)||/\.json$/i.test(name))
+      throw Error('请使用有效的书名，不用加文件后缀。');
+    if(new TextEncoder().encode(name+'.json').length>255)throw Error('书名太长了，请缩短后再试。');
+    await ctx().updateWorldInfoList();
+    const key=s=>s.normalize('NFC').trim().toLowerCase();
+    if(worldBookNames().some(n=>key(n)===key(name)))throw Error('已有同名世界书，请换个名字。');
+  }
+  async function stockWriteNew(name,data,guard=()=>{}){
+    // Check after any backup completes, before writing to an endpoint which can overwrite files.
+    await checkStockName(name);
+    guard();
+    await ctx().saveWorldInfo(name,wholeClone(data),true);
+    await ctx().updateWorldInfoList();
+    if(!worldBookNames().includes(name)||!wholeEqual(data,await stockRead(name)))throw Error('新书写入后未能通过核对，请先刷新列表。');
+  }
+  function stockCopyForm(sheet,source,rename,report){
+    sheet.setTitle(rename?'重命名世界书':'复制世界书');
+    const entry=report?.rows.find(r=>r.name===source);
+    const explain=rename?'会先备份原书，核对新书内容后再删除旧书。旧存档和脚本里手写的书名不会自动更新。':'会保留原书及其所有绑定。新书需要单独绑定。';
+    sheet.draw('<strong>《'+escapeHtml(source)+'》</strong><p>'+explain+'</p><label>新书名<input data-name type="text" autocomplete="off"></label><p role="alert"></p>',
+      stockButton('cancel','取消')+stockButton('save',rename?'备份并改名':'创建副本','lj-primary'));
+    const input=sheet.body.querySelector('input'),msg=sheet.body.querySelector('[role="alert"]');
+    input.value=source+(rename?'':' 副本');
+    sheet.body.querySelector('[data-stock="cancel"]').onclick=sheet.close;
+    sheet.body.querySelector('[data-stock="save"]').onclick=async()=>{
+      if(resourceBusy||!sheet.visible())return;
+      const name=input.value.trim(),current=ctx();
+      try{stockStart(sheet);}catch(err){toast(err.message);return;}
+      const done=[];
+      const guard=()=>{if(!sheet.visible()||current.extensionSettings!==ctx().extensionSettings)throw Error('账号或页面已切换，已停止。');};
+      try{
+        try{await checkStockName(name);}catch(err){msg.textContent=err.message;return;}
+        if(!sheet.visible()||current.extensionSettings!==ctx().extensionSettings)return;
+        sheet.progress('正在读取原书…');
+        const data=await stockRead(source,entry?.signature);
+        if(rename){
+          stockValidate(await stockScan(sheet),report,[],[source]);
+          const records=await stockEngine.createBackups(current,{worlds:[{name:source,data}],progress:sheet.progress});
+          if(records.length!==1)throw Error('备份未通过验证，已停止。');
+        }
+        if(!sheet.visible()||current.extensionSettings!==ctx().extensionSettings)throw Error('页面或账号已切换，操作已停止。');
+        sheet.progress('正在保存新书…');
+        const clone=wholeClone(data);
+        if(clone.name===source)clone.name=name;
+        await stockWriteNew(name,clone,guard);
+        done.push('已创建《'+name+'》');
+        if(rename){
+          stockValidate(await stockScan(sheet),report,[],[source]);
+          if(!sheet.visible()||current.extensionSettings!==ctx().extensionSettings||!wholeEqual(clone,await stockRead(name)))throw Error('新书或账号发生变化，已停止。');
+          await stockDeleteOne(source,data,guard);
+        }
+        sheet.close();toast(rename?'已备份并改名':'已创建副本');search='';
+      }catch(error){stockFailure(sheet,error,done);}
+      finally{stockFinish(sheet);render();}
+    };
+  }
+  async function openStock(mode,name=''){
+    if(resourceBusy)return;
+    if(mode==='role'&&(!name||selected()?.avatar!==name||ctx().menuType==='create'))throw Error('角色已切换，请重新打开角色管理。');
+    if(mode==='backups')return stockBackups();
+    if(mode==='export')return downloadData(name+'.json',await stockRead(name));
+    const sheet=stockSheet('核对使用情况');
+    try{
+      if(mode==='duplicate')return stockCopyForm(sheet,name,false);
+      sheet.progress('只读检查中，尚未改动任何数据…');
+      const report=await stockScan(sheet,mode==='role'||mode==='roles'||mode==='scan'?null:[name]);
+      if(mode==='roles'||mode==='scan')return stockPicker(sheet,report,mode==='roles');
+      if(mode==='role'){
+        if(!report.characters.some(c=>c.avatar===name))throw Error('没有找到这张角色卡，请刷新后重试。');
+        return stockPickRoles(sheet,report,[name],sheet.close);
+      }
+      const row=report.rows.find(r=>r.name===name);
+      if(!row)throw Error('这本书已不在列表里，请刷新后重试。');
+      if(!row.eligible){
+        sheet.setTitle('已保留这本书');
+        sheet.draw(stockRow(row,0,false)+'<p>请先核对上面的关联，在对应的角色、存档、面具或全局设置里解除绑定。需要保留原绑定时可直接复制。</p>'+stockNotes(report),
+          stockButton('exit','知道了','lj-primary'));
+        sheet.body.querySelector('button[data-stock="exit"]').onclick=sheet.close;
+        return;
+      }
+      if(mode==='rename')return stockCopyForm(sheet,name,true,report);
+      if(mode==='delete')return stockConfirm(sheet,report,[],[name],sheet.close);
+      throw Error('未识别的操作。');
+    }catch(error){stockFailure(sheet,error);}
+  }
+
   function settingsPage() {
     const panels=[['api','link','模型连接','连接配置、模型和服务商'],['personas','user','人设面具','头像、人设和绑定'],['users','sun','界面与阅读','字号、字体、阅读与聊天偏好'],['backgrounds','image','背景库','全局背景与聊天背景'],['extensions','preset','扩展管理','正则、摘要、快捷回复和已安装扩展'],['format','edit','发给模型的消息格式','设置聊天记录和指令的排列方式']];
     return title('个人设置')+`<div class="lj-settings-grid lj-personal-resources">${[['creator','user','我的角色','创建和管理你的全部角色'],['worlds','book','世界书库','按角色绑定的世界设定'],['presets','preset','预设库','编辑提示词、开关和生成参数']].map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="route" data-page="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:28px">偏好与工具</h2><div class="lj-settings-grid">${panels.map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="native" data-panel="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:32px">数据与主题</h2><div class="lj-settings-grid"><button class="lj-setting-card" data-action="backup">${icon('download')}<span><strong>下载备份</strong><small>下载用户数据或主题源文件</small></span></button><button class="lj-setting-card" data-action="restore-theme">${icon('leaf')}<span><strong>切回原主题</strong><small>恢复改造前主题的启用状态</small></span></button></div><p class="lj-muted lj-small" style="margin-top:24px">建设主题 ${VERSION}。你的私人故事空间。</p>`;
@@ -5218,7 +6331,11 @@ export function releaseThemeSettings() {
     event.stopPropagation();
     const action=el.dataset.action;
     try {
-      if(action==='tool-return')await returnToToolChat();
+      if(resourceBusy||coverUploading)return;
+      if(action.startsWith('stock-'))await openStock(action.slice(6),el.dataset.name);
+      else if(action==='change-cover')changeCover(el.dataset.avatar);
+      else if(action==='world-manage')showWholeBook();
+      else if(action==='tool-return')await returnToToolChat();
       else if(action==='clean-parameter-presets')await cleanParameterPresets();
       else if(action==='pair-picker')await openPairPicker();
       else if(action==='chat-appearance')setChatAppearance(el.dataset.skin);
@@ -5293,7 +6410,7 @@ export function releaseThemeSettings() {
           source.dispatchEvent(new W.MouseEvent('click',{bubbles:true,cancelable:true,shiftKey:event.shiftKey,altKey:event.altKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey}));
         }else source.click();
         W.setTimeout(refreshWorkspaceFields,250);}
-      else if(action==='delete-character')requestCharacterDelete(el.dataset.avatar);
+      else if(action==='delete-character')await openStock('role',el.dataset.avatar);
       else if(action==='save-character'){await saveCharacterBanner();preserveLocalCharacterAppearance(selected());$('#create_button')?.click();toast('角色资料已提交保存');}
       else if(action==='create-group'){$('#rm_button_group_chats')?.click();workspaceTab='群聊与管理';render();}
       else if(action==='character-actions')await openOriginalView('characters',el);
@@ -5328,7 +6445,7 @@ export function releaseThemeSettings() {
       else if(action==='world-remove-confirm'){delete worldDraft.entries[worldUid];worldUid=Object.keys(worldDraft.entries)[0]||'';worldDirty=true;portal.querySelector('.lj-modal-backdrop')?.remove();render();}
       else if(action==='world-bind-save')await saveWorldBinding();
       else if(action==='binding-character'){if(await selectForPage(el.dataset.id,false))worldBindingModal();}
-      else if(action==='world-create'){const name=$('#lj-world-new-name').value.trim();if(!name)throw Error('请填写世界书名称');if(worldBookNames().includes(name))throw Error('已有同名世界书');await ctx().saveWorldInfo(name,{entries:{}},true);await ctx().updateWorldInfoList();portal.querySelector('.lj-modal-backdrop')?.remove();await openWorld(name);}
+      else if(action==='world-create'){const name=$('#lj-world-new-name').value.trim();if(!name)throw Error('请填写世界书名称');await stockWriteNew(name,{entries:{}});portal.querySelector('.lj-modal-backdrop')?.remove();await openWorld(name);}
       else if(action==='world-import')importWorldFile(el.closest('.lj-modal-backdrop'));
       else if(action==='prompt-edit')editPrompt(el.dataset.id);
       else if(action==='prompt-move')await savePromptChanges(s=>{const order=activePromptOrder(s),i=order.findIndex(p=>p.identifier===el.dataset.id),j=i+Number(el.dataset.direction);if(i>=0&&j>=0&&j<order.length)[order[i],order[j]]=[order[j],order[i]];});
@@ -5459,7 +6576,7 @@ export function releaseThemeSettings() {
       context.eventSource.on(worldSettingsEvent,syncBooks);
       listeners.push(()=>context.eventSource.removeListener(worldSettingsEvent,syncBooks));
     }
-    mountArchiveResume(context);mountChatReading(context);mountPairing(context);mountCardWidgets();mountStoryMemory(context);mountBooks();mountBanner();mountGenerationWait(context);
+    mountCoverControls(context);mountArchiveResume(context);mountChatReading(context);mountPairing(context);mountCardWidgets();mountStoryMemory(context);mountBooks();mountBanner();mountGenerationWait(context);
     render();scheduleCounts();syncMemoryPrompt();
     observeDialogs();observeMessages();loadControlLabels();loadRoleWorlds();
   }
