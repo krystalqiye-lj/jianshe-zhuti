@@ -1,3 +1,4 @@
+import { roundKeys, mergeRounds } from './chat-rounds.js';
 import { installPageSound } from './page-sound.js';
 import { eventSource, event_types, getOneCharacter } from '/script.js';
 import * as extensionHost from '/scripts/extensions.js';
@@ -80,7 +81,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-  const VERSION = '0.4.35';
+  const VERSION = '0.4.36';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -103,6 +104,7 @@ export function releaseThemeSettings() {
 
   const KEY = themeSettingsKey;
   const paths = {
+    rounds:'<path d="M11.7 3.5a8.8 8.8 0 0 0-9.5 8.7c0 1.7.5 3.3 1.4 4.7l-1.2 4.5 4.7-1.3a9.5 9.5 0 0 0 13.6-7.3"/><path fill="currentColor" stroke="none" d="M17.9.6c.7 4.3 1.5 5.1 5.9 6-4.4.8-5.2 1.6-5.9 6-1-4.4-1.8-5.2-6.1-6 4.3-.9 5.1-1.7 6.1-6Z"/>',
     search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     home:'<path d="m3 10 9-7 9 7v10H4V10"/><path d="M9 20v-7h6v7"/>',
     chat:'<path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-.9L3 21l1.8-5A9 9 0 1 1 21 11Z"/>',
@@ -3214,6 +3216,7 @@ export function releaseThemeSettings() {
         if(context.streamingProcessor)throw Error('请先等待当前回复完成。');
         const list=await sessions(c,true,true), item=list.find(f=>chatFile(f.file_name)===chatFile(file));
         if(!item)throw Error('存档已被移走，请关闭后重新打开存档管理。');
+        applyArchiveCount(c,list);
         const oldName=chatFile(item.file_name),current=selected()?.avatar===avatar && chatFile(ctx().chatId)===oldName;
         const host=await import('/script.js');
         if(host.is_send_press || host.isGenerating?.())throw Error('请先等待当前回复完成。');
@@ -3269,7 +3272,7 @@ export function releaseThemeSettings() {
           const type=context.eventTypes.CHAT_RENAMED;if(type)await context.eventSource.emit(type,{avatarId:avatar,oldFileName:item.file_name,newFileName:actual+'.jsonl'});
         }
         sessionData.delete(avatar);ctx().saveSettingsDebounced();
-        const remaining=await sessions(c,true,true);applyArchiveCount(c,remaining.filter(f=>f.started),true);
+        const remaining=await sessions(c,true,true);applyArchiveCount(c,remaining);
         if(!layer.isConnected)return;
         closeDialog(layer);const parent=visibleDialog();
         if(parent?.dataset.archiveAvatar===avatar){
@@ -4791,7 +4794,114 @@ export function releaseThemeSettings() {
   function plain(text) { const e = D.createElement('div'); e.innerHTML = String(text || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,''); return e.textContent || ''; }
   function description(c) { return plain(c.data?.creator_notes || c.data?.description || c.description || '').replace(/\s+/g,' ').slice(0,180); }
   function tags(c) { return (c.data?.tags || c.tags || []).slice(0,8); }
-  function roundLabel(c) { const value = preferences().stats[c.avatar]; return value && Number.isFinite(value.rounds) ? `${value.rounds} 轮` : '统计中'; }
+  function roundTotal(c) {
+    const entry = preferences().stats[c.avatar];
+    // The old "rounds" field counted the active path, not cumulative replies.
+    return Array.isArray(entry?.replyIds) ? entry.replyIds.length : null;
+  }
+  function roundLabel(c) {
+    const count = roundTotal(c);
+    return count == null ? '统计中' : count + ' 轮';
+  }
+  function usageTotals() {
+    let rounds=0, chats=0;
+    const stats=preferences().stats;
+    for (const {c} of characterEntries()) {
+      rounds += stats[c.avatar]?.replyIds?.length || 0;
+      chats += stats[c.avatar]?.chats || 0;
+    }
+    return {rounds, chats};
+  }
+  function paintCounts(c) {
+    if (!root) return;
+    const count = roundTotal(c);
+    const chats = preferences().stats[c.avatar]?.chats;
+    for (const el of root.querySelectorAll('[data-round-avatar]')) {
+      if (el.dataset.roundAvatar !== c.avatar) continue;
+      el.textContent = el.hasAttribute('data-round-number') ? (count ?? '…') : roundLabel(c);
+      el.setAttribute('aria-label', '累计聊天' + roundLabel(c));
+    }
+    if (chats != null) {
+      for (const el of root.querySelectorAll('[data-archive-count]')) {
+        if (el.dataset.archiveCount === c.avatar) el.textContent=chats+' 个存档';
+      }
+    }
+    if (route === 'usage') {
+      const totals=usageTotals();
+      for (const el of root.querySelectorAll('[data-usage-total]')) el.textContent=totals[el.dataset.usageTotal];
+    }
+  }
+  function noteReplies(c, ids, ignore=false) {
+    if (!ids.size || !c?.avatar) return;
+    const stats=preferences().stats, before=stats[c.avatar];
+    const next=mergeRounds(before, ids, ignore);
+    if (before === next) return;
+    stats[c.avatar]=next;
+    ctx().saveSettingsDebounced();
+    paintCounts(c);
+  }
+  function mountRoundCounter(context) {
+    let pending=null;
+    function listen(name, fn) {
+      const type=context.eventTypes[name];
+      if (!type) return;
+      context.eventSource.on(type,fn);
+      listeners.push(()=>context.eventSource.removeListener(type,fn));
+    }
+    function rememberCurrent() {
+      const current=ctx();
+      if (current.groupId != null || current.streamingProcessor || !current.chatId) return;
+      noteReplies(selected(), roundKeys(current.chat,current.chatMetadata?.[KEY]?.branches?.parked));
+    }
+    function receive(index, type, stopped=false) {
+      const current=ctx(), c=selected(), m=current.chat?.[index];
+      if (current.groupId != null || !c?.avatar || !m || m.is_user || type==='first_message') return;
+      if (pending && pending.session!==branchSession(current)) return;
+      const stream=current.streamingProcessor;
+      const sameStream=stream && stream.messageId===Number(index) &&
+        (!stream.timeStarted || !m.gen_started || +new Date(stream.timeStarted)===+new Date(m.gen_started));
+      const aborted=sameStream && (stream.isStopped || stream.isFinished===false || stream.abortController?.signal?.aborted);
+      const kind=type || pending?.type || 'normal';
+      const ignore=stopped || pending?.stopped || aborted || !['normal','regenerate','swipe'].includes(kind);
+      // Remember ignored keys too. A partial result or continuation may later
+      // be saved by Tavern with a new timestamp and no indication of its type.
+      noteReplies(c,roundKeys(current.chat,[],Number(index)),ignore);
+      sessionData.delete(c.avatar);
+      archiveFacts.delete(JSON.stringify([c.avatar,chatFile(current.chatId)+'.jsonl']));
+    }
+    listen('GENERATION_STARTED',(type,opts,dry)=>{
+      if (dry || ['quiet','impersonate'].includes(type)) return;
+      rememberCurrent();
+      pending={session:branchSession(),type,continued:type==='continue' ? ctx().chat.at(-1) : null};
+    });
+    listen('GENERATION_STOPPED',()=>{
+      if (pending) pending.stopped=true;
+      const stream=ctx().streamingProcessor;
+      if (stream) receive(stream.messageId,stream.type,true);
+    });
+    listen('GENERATION_ENDED',()=>{
+      // Continuation may change gen_started even when the request fails.
+      if (pending?.continued && pending.continued===ctx().chat.at(-1)) {
+        receive(ctx().chat.length-1,'continue',true);
+        pending.continued=null;
+      }
+      // For streaming, ENDED may precede RECEIVED, including on errors.
+      const stream=ctx().streamingProcessor;
+      if (stream?.isStopped || stream?.abortController?.signal?.aborted) receive(stream.messageId,stream.type,true);
+    });
+    listen('MESSAGE_RECEIVED',(i,type)=>receive(i,type));
+    listen('CHAT_CHANGED',()=>{pending=null;rememberCurrent();});
+    listen('CHARACTER_RENAMED',(from,to)=>{
+      const stats=preferences().stats;
+      if (!from || !to || from===to || !stats[from]) return;
+      const old=stats[from];
+      stats[to]=stats[to] ? mergeRounds(mergeRounds(stats[to],old.replyIds || []),old.skippedIds || [],true) : old;
+      delete stats[from];
+      sessionData.delete(from);
+      ctx().saveSettingsDebounced();
+    });
+    rememberCurrent();
+  }
   const archiveFacts = new Map();
   function hasUserMessage(messages) {
     return Array.isArray(messages) && messages.some(m=>m?.is_user && !m.is_system);
@@ -4823,7 +4933,10 @@ export function releaseThemeSettings() {
           if(facts?.fingerprint!==fingerprint) {
             const messages=await post('/api/chats/get',{avatar_url:c.avatar,file_name:chatFile(file.file_name)});
             if(!Array.isArray(messages))throw Error('存档读取失败，请稍后再试。');
-            facts={fingerprint,started:hasArchiveConversation(messages.slice(1),messages[0]?.chat_metadata),rounds:countRounds(messages)};
+            const metadata=messages[0]?.chat_metadata;
+            const body=messages[0]?.mes == null ? messages.slice(1) : messages;
+            const replyIds=Array.from(roundKeys(body,metadata?.[KEY]?.branches?.parked));
+            facts={fingerprint,started:hasArchiveConversation(body,metadata),replyIds};
             archiveFacts.set(key,facts);
           }
           list.push({...file,...facts});
@@ -4861,26 +4974,31 @@ export function releaseThemeSettings() {
     }
     rememberChat();
   }
-  function applyArchiveCount(c,list,force=false) {
-    const fingerprint=JSON.stringify(list.map(x=>[x.file_name,x.last_mes,x.chat_items,x.file_size]));
-    const cache=preferences().stats[c.avatar];
-    if(!force && cache?.fingerprint===fingerprint)return;
-    const rounds=list.reduce((sum,file)=>sum+file.rounds,0);
-    preferences().stats[c.avatar]={rounds,chats:list.length,fingerprint,updated:new Date().toISOString(),last:list[0]?.last_mes||''};
+  function applyArchiveCount(c,list) {
+    const stats=preferences().stats, before=stats[c.avatar];
+    const next=mergeRounds(before,list.flatMap(x=>x.replyIds || []));
+    const chats=list.filter(x=>x.started).length;
+    if (next===before && before.chats===chats) return;
+    stats[c.avatar]={...next,chats};
     ctx().saveSettingsDebounced();
-    if(root) {
-      for(const el of root.querySelectorAll('[data-round-avatar]'))if(el.dataset.roundAvatar===c.avatar)el.textContent=rounds+' 轮';
-      for(const el of root.querySelectorAll('[data-archive-count]'))if(el.dataset.archiveCount===c.avatar)el.textContent=list.length+' 个存档';
-    }
+    paintCounts(c);
   }
-  async function updateCount(c, force = false) {
+  async function updateCount(c) {
     if(countPromises.has(c.avatar))return countPromises.get(c.avatar);
     const job=(async()=>{
-      const request=sessions(c), source=sessionData.get(c.avatar);
+      const request=sessions(c,true), source=sessionData.get(c.avatar);
       const list=await request;
       // Ignore a scan invalidated by a message or a chat switch while it was loading.
-      if(source===sessionData.get(c.avatar))applyArchiveCount(c,list,force);
-    })().catch(error=>{console.warn('[建设主题] 轮数统计',error); if(root)for(const el of root.querySelectorAll('[data-round-avatar]'))if(el.dataset.roundAvatar===c.avatar)el.textContent='统计失败';}).finally(()=>countPromises.delete(c.avatar));
+      if(!disposed && source===sessionData.get(c.avatar))applyArchiveCount(c,list);
+    })().catch(error=>{
+      console.warn('[建设主题] 轮数统计',error);
+      if(!root || roundTotal(c)!=null)return;
+      for(const el of root.querySelectorAll('[data-round-avatar]')){
+        if(el.dataset.roundAvatar!==c.avatar)continue;
+        el.textContent='—';
+        el.setAttribute('aria-label','统计失败，请在使用统计里刷新');
+      }
+    }).finally(()=>countPromises.delete(c.avatar));
     countPromises.set(c.avatar,job);return job;
   }
   function scheduleCounts() {
@@ -4910,7 +5028,7 @@ export function releaseThemeSettings() {
   }
   function cards() {
     const entries=sortedCharacters();
-    return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`<article class="lj-character-card" data-action="${route==='creator'?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${route==='creator'?'管理':'进入'} ${escapeHtml(c.name)}"><img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy"><div class="lj-card-gradient"></div><span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span><div class="lj-card-content"><h3>${escapeHtml(c.name)}</h3><div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div><div class="lj-card-stats"><span data-round-avatar="${escapeHtml(c.avatar)}">${roundLabel(c)}</span></div></div></article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
+    return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`<article class="lj-character-card" data-action="${route==='creator'?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${route==='creator'?'管理':'进入'} ${escapeHtml(c.name)}"><img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy"><div class="lj-card-gradient"></div><span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span><div class="lj-card-content"><h3>${escapeHtml(c.name)}</h3><div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div><div class="lj-card-stats" title="累计聊天轮数，重说成功也会计入，删除后保留">${icon('rounds')}<span data-round-number data-round-avatar="${escapeHtml(c.avatar)}" aria-label="累计聊天${roundLabel(c)}">${roundTotal(c) ?? '…'}</span></div></div></article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
   }
   function homePage(creator=false) {
     if(!creator)return `<header class="lj-page-header lj-find-header">
@@ -5880,8 +5998,8 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     return title('个人设置')+`<div class="lj-settings-grid lj-personal-resources">${[['creator','user','我的角色','创建和管理你的全部角色'],['worlds','book','世界书库','按角色绑定的世界设定'],['presets','preset','预设库','编辑提示词、开关和生成参数']].map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="route" data-page="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:28px">偏好与工具</h2><div class="lj-settings-grid">${panels.map(([p,i,t,d])=>`<button class="lj-setting-card" data-action="native" data-panel="${p}">${icon(i)}<span><strong>${t}</strong><small>${d}</small></span></button>`).join('')}</div><h2 style="margin-top:32px">数据与主题</h2><div class="lj-settings-grid"><button class="lj-setting-card" data-action="backup">${icon('download')}<span><strong>下载备份</strong><small>下载用户数据或主题源文件</small></span></button><button class="lj-setting-card" data-action="restore-theme">${icon('leaf')}<span><strong>切回原主题</strong><small>按扩展管理里的选择恢复其他主题</small></span></button></div><p class="lj-muted lj-small" style="margin-top:24px">建设主题 ${VERSION}。你的私人故事空间。</p>`;
   }
   function usagePage() {
-    const stats=Object.values(preferences().stats);
-    return title('使用统计','<button class="lj-soft" data-action="refresh-stats">刷新统计</button>')+`<div class="lj-stat-grid"><div class="lj-stat"><strong>${characterEntries().length}</strong>角色</div><div class="lj-stat"><strong>${stats.reduce((n,x)=>n+(x.rounds||0),0)}</strong>已统计聊天轮数</div><div class="lj-stat"><strong>${stats.reduce((n,x)=>n+(x.chats||0),0)}</strong>已统计存档</div></div><p class="lj-muted">一组用户消息和 AI 回复算一轮。开场白和重说版本不额外增加轮数，各存档分别统计后合计。</p><p class="lj-muted">点角色回复下的更多按钮可查看这条消息的用量。实际费用以模型服务商的账单为准。</p><button class="lj-soft" data-action="route" data-page="presets">查看我的预设</button>`;
+    const stats=usageTotals();
+    return title('使用统计','<button class="lj-soft" data-action="refresh-stats">刷新统计</button>')+`<div class="lj-stat-grid"><div class="lj-stat"><strong>${characterEntries().length}</strong>角色</div><div class="lj-stat"><strong data-usage-total="rounds">${stats.rounds}</strong>累计聊天轮数</div><div class="lj-stat"><strong data-usage-total="chats">${stats.chats}</strong>现有存档</div></div><p class="lj-muted">你发消息后，角色成功回复算一轮。每次重说成功再加一轮。开场白、续写、切换已有回复和生成失败不计。删除消息或存档会保留已经统计的轮数。</p><p class="lj-muted">同一角色的存档合在一起算。首次使用时会补算现有记录，之前已删除且没有记录的回复无法补回。</p><p class="lj-muted">点角色回复下的更多按钮可查看这条消息的用量。实际费用以模型服务商的账单为准。</p><button class="lj-soft" data-action="route" data-page="presets">查看我的预设</button>`;
   }
   function currentPreset() { return ctx().getPresetManager?.()?.getSelectedPresetName?.() || '选择预设'; }
   function chatAppearance() { return preferences().chatAppearance==='mufy'?'mufy':'lumeow'; }
@@ -6804,7 +6922,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(action==='notes')notesModal();
       else if(action==='save-notes'){preferences().notes[selected().avatar]=$('#lj-notes-content').value;await persist(true);toast('角色备注已保存');}
       else if(action==='locate-message'){portal.querySelector('.lj-modal-backdrop')?.remove();D.querySelector(`#chat .mes[mesid="${Number(el.dataset.index)}"]`)?.scrollIntoView({block:'center',behavior:'smooth'});}
-      else if(action==='refresh-stats'){sessionData.clear();preferences().stats={};scheduleCounts();toast('正在从存档重新统计');render();}
+      else if(action==='refresh-stats'){sessionData.clear();archiveFacts.clear();scheduleCounts();toast('正在补算存档，已统计的轮数会保留');render();}
       else if(action==='backup')openNative('account');
       else if(action==='restore-theme')await saveInOrder(restoreTheme);
       else if(action==='page-back')await backPage();
@@ -6989,7 +7107,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     on(W,'resize',updateVh);if(W.visualViewport)on(W.visualViewport,'resize',updateVh);updateVh();
     const context=ctx();
     const refresh=()=>{W.clearTimeout(refreshTimer);refreshTimer=W.setTimeout(()=>{sessionData.clear();syncMemoryPrompt();if(route==='chat'&&!selected()&&!returningPage)openPrimaryPage('home');else render();scheduleCounts();},350);};
-    for(const name of ['APP_READY','CHARACTER_PAGE_LOADED','CHAT_CHANGED','CHARACTER_EDITED','CHARACTER_DELETED','CHARACTER_DUPLICATED','CHARACTER_RENAMED','MESSAGE_SENT','GENERATION_ENDED','MESSAGE_RECEIVED','MESSAGE_DELETED','MESSAGE_SWIPED','PRESET_CHANGED','OAI_PRESET_CHANGED_AFTER']){
+    for(const name of ['APP_READY','CHARACTER_PAGE_LOADED','CHAT_CHANGED','CHAT_DELETED','CHAT_RENAMED','CHARACTER_EDITED','CHARACTER_DELETED','CHARACTER_DUPLICATED','CHARACTER_RENAMED','MESSAGE_SENT','GENERATION_ENDED','MESSAGE_RECEIVED','MESSAGE_DELETED','MESSAGE_SWIPED','PRESET_CHANGED','OAI_PRESET_CHANGED_AFTER']){
       const type=context.eventTypes[name];if(type){context.eventSource.on(type,refresh);listeners.push(()=>context.eventSource.removeListener(type,refresh));}
     }
     for(const name of ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_DELETED']){const type=context.eventTypes[name];if(type){context.eventSource.on(type,restoreMemorySnapshot);listeners.push(()=>context.eventSource.removeListener(type,restoreMemorySnapshot));}}
@@ -6999,7 +7117,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       context.eventSource.on(worldSettingsEvent,syncBooks);
       listeners.push(()=>context.eventSource.removeListener(worldSettingsEvent,syncBooks));
     }
-    mountCoverControls(context);mountArchiveResume(context);mountChatReading(context);mountPairing(context);mountCardWidgets();mountStoryMemory(context);mountBooks();mountBanner();mountGenerationWait(context);
+    mountCoverControls(context);mountRoundCounter(context);mountArchiveResume(context);mountChatReading(context);mountPairing(context);mountCardWidgets();mountStoryMemory(context);mountBooks();mountBanner();mountGenerationWait(context);
     render();scheduleCounts();syncMemoryPrompt();
     observeDialogs();observeMessages();loadControlLabels();loadRoleWorlds();
   }
