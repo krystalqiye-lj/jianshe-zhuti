@@ -85,7 +85,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-  const VERSION = '0.4.39';
+  const VERSION = '0.4.40';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -129,6 +129,7 @@ export function releaseThemeSettings() {
     edit:'<path d="m14 4 6 6-11 11H3v-6L14 4ZM12 6l6 6"/>',
     link:'<path d="m8 16 8-8M9 7l2-2a5 5 0 0 1 7 7l-2 2M15 17l-2 2a5 5 0 0 1-7-7l2-2"/>',
     download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+    plaza:'<path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7Z"/><path d="M19 2v4m-2-2h4"/>',
     globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c6 6 6 12 0 18-6-6-6-12 0-18"/>',
     chart:'<path d="M4 3v18h17M8 16v-5m5 5V7m5 9V4"/>',
     leaf:'<path d="M20 3C9 2 1 7 5 16c9 6 15-2 15-13ZM5 19l9-10"/>',
@@ -6451,7 +6452,49 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     const input=D.createElement('input');input.type='file';input.accept='image/*';
     input.addEventListener('change',async()=>{const file=input.files?.[0];if(!file)return;try{const form=new W.FormData();form.append('avatar',file,`background-${Date.now()}-${file.name}`);const headers={...ctx().getRequestHeaders()};delete headers['Content-Type'];delete headers['content-type'];const res=await W.fetch('/api/backgrounds/upload',{method:'POST',headers,body:form});if(!res.ok)throw Error(res.status);const name=await res.text();setBackground({url:'/backgrounds/'+encodeURIComponent(name.trim()),mode:'custom'});backgroundModal();toast('背景已保存到当前角色');}catch(e){toast('背景上传失败，请在背景图库重试。');}});input.click();
   }
-  function toolbox() { beginChatTools();modal('聊天工具箱',`<div class="lj-settings-grid">${[['memory','book','故事记忆','短期、长期与永久记忆'],['tree','chat','消息树','预览不同说法，跳转到想继续的剧情'],['quickreply','edit','角色指令','快捷回复与角色专属指令'],['world-library','book','世界书','角色绑定与条目管理'],['regex','preset','文字替换规则（正则）','编辑角色的文字替换和显示规则']].map(([a,i,n,t])=>`<button class="lj-setting-card" data-action="tool" data-tool="${a}">${icon(i)}<span><strong>${n}</strong><small>${t}</small></span></button>`).join('')}</div>`); }
+  async function openPlaza(){
+    const layer=modal('指令广场','<p role="status">正在打开指令广场…</p>','840px');
+    const identity=chatIdentity(), account=ctx().extensionSettings;
+    const check=()=>{
+      if(disposed || route!=='chat' || account!==ctx().extensionSettings)throw Error('请从当前聊天重新打开指令广场。');
+      assertChatIdentity(identity);
+    };
+    try {
+      const {showPlaza}=await import('./plaza.js?v='+VERSION);
+      if(!layer.isConnected)return;
+      showPlaza(layer,{
+        win:W, modal, icon, messageIcon, escapeHtml, toast, downloadData, copyMessageText,
+        canReturn:!!currentToolOrigin(),
+        async useText(text){
+          check();
+          const field=$('#send_textarea');
+          if(!field || field.disabled || field.readOnly || chatWriteDepth || openingStory || branchBusy)
+            throw Error('请等聊天输入框可用后再试。');
+          const draft=field.value+(field.value && !field.value.endsWith('\n')?'\n':'')+text;
+          if(draft.trimStart().startsWith('/'))throw Error('这段文字可能触发酒馆命令，请复制后自行检查。');
+          if(field.maxLength>0 && draft.length>field.maxLength)throw Error('输入内容过长，请分段复制。');
+          field.value=draft;
+          field.dispatchEvent(new W.Event('input',{bubbles:true}));
+          if(currentToolOrigin())await returnToToolChat();
+          else portal.querySelector('.lj-modal-backdrop')?.remove();
+          if(field.isConnected)field.focus({preventScroll:true});
+          toast('已放入输入框，尚未发送');
+        },
+        async importBook(name,book,detail){
+          const guard=()=>{
+            check();
+            if(!detail.isConnected || resourceBusy)throw Error('请在作品详情页重试。');
+          };
+          guard();
+          await stockWriteNew(name,book,guard);
+        },
+        bindBook(){check();return worldBindingModal();},
+      });
+    } catch {
+      if(layer.isConnected)layer.querySelector('.lj-modal-content').textContent='指令广场组件未能载入，请更新建设主题并刷新页面。';
+    }
+  }
+  function toolbox() { beginChatTools();modal('聊天工具箱',`<div class="lj-settings-grid">${[['memory','book','故事记忆','短期、长期与永久记忆'],['tree','chat','消息树','预览不同说法，跳转到想继续的剧情'],['quickreply','edit','角色指令','快捷回复与角色专属指令'],['plaza','plaza','指令广场','浏览、复制和下载指令与世界书'],['world-library','book','世界书','角色绑定与条目管理'],['regex','preset','文字替换规则（正则）','编辑角色的文字替换和显示规则']].map(([a,i,n,t])=>`<button class="lj-setting-card" data-action="tool" data-tool="${a}">${icon(i)}<span><strong>${n}</strong><small>${t}</small></span></button>`).join('')}</div>`); }
   function memoryData() { ctx().chatMetadata[KEY] ||= {};ctx().chatMetadata[KEY].memory ||= {short:'',long:'',permanent:'',enabled:false};return ctx().chatMetadata[KEY]; }
     const memoryFields = {short:'短期记忆', long:'长期记忆', permanent:'永久记忆'};
   const memoryGuide = `<section id="lj-memory-guide" class="lj-memory-guide" aria-label="两种记忆怎么用" hidden>
@@ -6940,7 +6983,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(action==='upload-bg')await uploadBackground();
       else if(action==='bg-mode'){const modes={default:{dim:.42,blur:3},immersive:{dim:.22,blur:0},focus:{dim:.74,blur:10}};setBackground({mode:el.dataset.mode,...modes[el.dataset.mode]});backgroundModal();}
       else if(action==='toolbox')toolbox();
-      else if(action==='tool'){const tool=el.dataset.tool;if(tool.startsWith('native:'))openNative(tool.split(':')[1]);else if(tool==='memory')memoryModal();else if(tool==='tree')await showMessageTree();else if(tool==='message-tools')chooseMessageTools();else if(tool==='world-library')navigate('worlds');else if(tool==='regex'||tool==='quickreply')await openExtensionGroup(tool==='regex'?'#regex_presets_block':'#qr--editor');else if(tool==='greetings')await showStories();}
+      else if(action==='tool'){const tool=el.dataset.tool;if(tool.startsWith('native:'))openNative(tool.split(':')[1]);else if(tool==='plaza')await openPlaza();else if(tool==='memory')memoryModal();else if(tool==='tree')await showMessageTree();else if(tool==='message-tools')chooseMessageTools();else if(tool==='world-library')navigate('worlds');else if(tool==='regex'||tool==='quickreply')await openExtensionGroup(tool==='regex'?'#regex_presets_block':'#qr--editor');else if(tool==='greetings')await showStories();}
       else if(action==='native-summary')await openExtensionGroup('#memory_prompt_interval_auto');
       else if(action.startsWith('profile-'))await handleProfileAction(action,el);
       else if(action==='archive-menu')archiveMenu(el.dataset.id,el.dataset.file,el);
