@@ -1,4 +1,8 @@
 import { roundKeys, mergeRounds } from './chat-rounds.js';
+import { installChatMedia } from './chat-media.js';
+import { installMediaPlayback } from './media-playback.js';
+import * as mediaApi from '/scripts/openai.js';
+import * as sendApi from '/script.js';
 import { installPageSound } from './page-sound.js';
 import { eventSource, event_types, getOneCharacter } from '/script.js';
 import * as extensionHost from '/scripts/extensions.js';
@@ -81,7 +85,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-  const VERSION = '0.4.37';
+  const VERSION = '0.4.38';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -757,7 +761,7 @@ export function releaseThemeSettings() {
     top_p_counter_openai:'可选词的概率范围（Top P）',top_k_counter_openai:'最多从多少个候选词中选择（Top K）',min_p_counter_openai:'候选词最低相对概率（Min P）',
     seed_openai:'固定随机种子',n_openai:'一次生成几个回复版本',stream_toggle:'边生成边显示回复',oai_max_context_unlocked:'允许手动设置更长的上下文',
     openai_show_thoughts:'向模型请求思考过程',openai_reasoning_effort:'模型思考力度',openai_verbosity:'回复的详细程度',openai_enable_web_search:'允许模型联网搜索',
-    openai_function_calling:'允许模型调用工具',openai_media_inlining:'把附件发给模型',openai_inline_image_quality:'发给模型的图片清晰度',
+    openai_function_calling:'允许模型调用工具',openai_media_inlining:'把附件发给模型',openai_audio_inlining:'把语音发给模型',openai_image_inlining:'把图片发给模型',openai_inline_image_quality:'发给模型的图片清晰度',
     openai_request_images:'让模型生成图片',squash_system_messages:'合并连续的系统指令',use_sysprompt:'单独发送系统指令',tool_call_recurse_limit_counter:'一次回复最多连续调用工具几次',
     openai_bypass_status_check:'跳过连接状态检查',openai_show_external_models:'列出服务商返回的其他模型',custom_prompt_post_processing:'发送前如何整理消息',
     'auto-connect-checkbox':'打开时自动连接',settings_preset_openai:'当前生成预设',send_if_empty_textarea:'留空发送时使用的文字',tags_textarea:'角色标签',
@@ -886,7 +890,7 @@ export function releaseThemeSettings() {
     const ids=['openai_max_context_counter','openai_max_tokens','n_openai','temp_counter_openai','freq_pen_counter_openai','pres_pen_counter_openai','top_p_counter_openai','seed_openai'];
     if(ctx().mainApi!=='openai')return mirrorGroup($('#left-nav-panel'));
     const fields=ids.map(id=>D.getElementById(id)).filter(Boolean);
-    const toggles=['stream_toggle','oai_max_context_unlocked','openai_show_thoughts','openai_function_calling','openai_media_inlining'].map(id=>D.getElementById(id)).filter(Boolean);
+    const toggles=['stream_toggle','oai_max_context_unlocked','openai_show_thoughts','openai_function_calling','openai_media_inlining','openai_audio_inlining','openai_image_inlining'].map(id=>D.getElementById(id)).filter(Boolean);
     return `<section class="lj-form-section"><h2>生成参数</h2><div class="lj-form-grid">${[...fields,...toggles].filter(e=>!workspaceSearch || `${fieldLabel(e)} ${fieldNotes[e.id]||''}`.toLowerCase().includes(workspaceSearch.toLowerCase())).map(mirrorField).join('')}</div></section>`;
   }
   function promptWorkspace(){
@@ -1759,9 +1763,11 @@ export function releaseThemeSettings() {
     if(old?.textContent===css)return;
     const s=old||D.createElement('style');s.id='lj-story-style';s.textContent=css;if(!old)D.head.append(s);
   }
+  let composer;
   function composeMenu(){
     beginChatTools();
-    const items=[['chat-continue','续写'],['chat-regenerate','分支重说最后一条角色回复'],['greetings','开场故事'],['chat-files','发送图片或文件'],['chat-native-options','更多聊天操作']];
+    const items=[['chat-continue','续写'],['chat-regenerate','分支重说最后一条角色回复'],['greetings','开场故事'],['chat-native-options','更多聊天操作']];
+    if(!composer)items.splice(3,0,['chat-files','发送图片或文件']);
     modal('聊天操作',`<div class="lj-list">${items.map(([a,n])=>`<button class="lj-setting-card" data-action="${a}"><strong>${n}</strong></button>`).join('')}</div>`,'420px');
   }
   function chatOptions(){
@@ -6300,7 +6306,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       // Original Mufy chest geometry is served by the CSS asset.
       right.prepend(box);on(box,'click',toolbox);listeners.push(()=>box.remove());
     }
-    if (right && !right.querySelector('.lj-input-more')) {
+    if (right && !$('#form_sheld .lj-input-more')) {
       const more = D.createElement('button');
       more.type = 'button';
       more.className = 'lj-input-more';
@@ -6308,7 +6314,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       more.setAttribute('aria-label', '打开聊天操作');
       more.innerHTML = icon('plus');
       right.append(more);
-      on(more,'click',composeMenu);
+      on(more,'click',()=>composer ? composer.toggle() : composeMenu());
       listeners.push(() => more.remove());
     }
   }
@@ -6336,6 +6342,15 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     syncCardWidgets();
     applyStoryStyle();
     ensureToolbar();
+    if (!composer && route==='chat') {
+      composer=installChatMedia({
+        window:W, context:ctx, api:mediaApi, sendMessage:sendApi.sendTextareaMessage, toast, more:$('#form_sheld .lj-input-more'), openTools:composeMenu,
+        scope:()=>!disposed && !originalView && route==='chat' && D.body.classList.contains('lj-active') && pairScope(),
+        blocked:()=>chatTransitionBusy() || chatWriteDepth || openingStory || archiveBusy || branchBusy,
+      });
+      if(composer) listeners.push(()=>composer.dispose());
+    }
+    composer?.sync();
     ensureCharacterBanner();
     previewCharacterBanner();
     if(route==='chat'&&selected()){refreshShallowProfile(selected()).catch(()=>{});decorateMessages();}
@@ -6983,7 +6998,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
       else if(action==='chat-continue'){portal.querySelector('.lj-modal-backdrop')?.remove();await branchContinue(ctx().chat.length-1);}
       else if(action==='chat-regenerate'){portal.querySelector('.lj-modal-backdrop')?.remove();const i=ctx().chat.length-1;if(i<1||ctx().chat[i]?.is_user||ctx().chat[i]?.is_system)toast('请从要重说的角色回复下方点圆箭头');else await requestReplyBranch(i);}
       else if(action==='chat-native-options')chatOptions();
-      else if(action==='chat-files'){portal.querySelector('.lj-modal-backdrop')?.remove();const file=$('#file_form_input');if(file)file.click();else toast('请先开启附件功能');}
+      else if(action==='chat-files'){portal.querySelector('.lj-modal-backdrop')?.remove();const file=$('#attachFile')||$('#file_form_input');if(file)file.click();else toast('请先开启附件功能');}
       else if(action==='backup-download')await backupDownload();
       else if(action==='theme-source-backup')await backupThemeSources();
       else if(action==='world-new')newWorldModal();
@@ -7063,6 +7078,7 @@ async function createBackups(context, { avatars = [], worlds = [], progress = ()
     if(root){root.hidden=false;D.body.classList.add('lj-active');render();return;}
     let muted = false;
     try { muted = W.sessionStorage.getItem('jianshe.pageMuted') === 'true'; } catch {}
+    listeners.push(installMediaPlayback({window:W}));
     pageSound = installPageSound(W, muted);
     listeners.push(() => pageSound.dispose());
     style=D.createElement('link');style.id='lj-interface-style';style.rel='stylesheet';style.href=new URL('./theme.css?v='+VERSION,import.meta.url).href;D.head.append(style);

@@ -1,3 +1,5 @@
+@import url('./media-playback.css?v=0.4.38');
+@import url('./chat-media.css?v=0.4.38');
 :root{--lj-purple:#8d6bf4;--lj-bg:#18181b;--lj-line:rgba(255,255,255,.09);--lj-side:272px;--lj-right:320px;--lj-height:100dvh}
 body.lj-active{background:var(--lj-bg)!important;overflow:hidden!important}
 body.lj-active #bg1,body.lj-active #bg_custom,body.lj-active #movingDivs,body.lj-active #welcomeScreen{visibility:hidden!important}
@@ -317,7 +319,7 @@ body.lj-active.lj-chat #rightSendForm {align-self:flex-end;align-items:center;pa
 body.lj-active.lj-chat #rightSendForm :is(#send_but,.lj-input-more) {margin:0;width:32px;height:32px;flex:none;box-sizing:border-box;border:0;border-radius:50%;background:linear-gradient(113deg,#7c3aed,#6366f1)!important;color:#fff;cursor:pointer}
 body.lj-active.lj-chat .lj-input-more {display:none;align-items:center;justify-content:center;padding:0}
 body.lj-active.lj-chat:not(.lj-chat-mufy):not([data-generating=true]) #send_form:has(#send_textarea:placeholder-shown):not(:has(#file_form:not(.displayNone))) .lj-input-more {display:flex}
-body.lj-active.lj-chat:not(.lj-chat-mufy):not([data-generating=true]) #send_form:has(#send_textarea:placeholder-shown):not(:has(#file_form:not(.displayNone))) #send_but,
+body.lj-active.lj-chat:not(.lj-chat-mufy):not([data-generating=true]) #send_form:not(.lj-composer):has(#send_textarea:placeholder-shown):not(:has(#file_form:not(.displayNone))) #send_but,
 body.lj-active.lj-chat[data-generating=true] #send_but {display:none!important}
 body.lj-active [data-lj-widget-away] {display:none!important;visibility:hidden!important;pointer-events:none!important}
 /* Anchor dialogs to our sized portal on mobile, including hosts that transform fixed children. */

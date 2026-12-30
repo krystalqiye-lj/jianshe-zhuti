@@ -1,0 +1,113 @@
+/* Both reading styles use the same native send form and the same attachments. */
+body.lj-active.lj-chat #send_form.lj-composer {
+  --lj-record:#ab93ff; --lj-paper:#27262e;
+}
+body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer {
+  --lj-record:#87d7fa; --lj-paper:#37373f;
+  padding:0 10px!important;
+}
+body.lj-active.lj-chat #send_form.lj-composer #nonQRFormItems {
+  align-items:center; min-width:0; gap:3px; flex-wrap:wrap;
+}
+body.lj-active.lj-chat #send_form.lj-composer #send_textarea {
+  flex:1 1 0%; min-width:0; padding-inline:4px!important;
+}
+body.lj-active.lj-chat #send_form.lj-composer #rightSendForm {
+  display:flex; align-self:center; gap:6px; flex-wrap:nowrap; padding:0 6px 0 1px;
+}
+body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer #rightSendForm {padding-right:0}
+body.lj-active.lj-chat #send_form.lj-composer :is(.lj-input-more,.lj-mic),
+body.lj-active.lj-chat :is(.lj-media-tray,.lj-media-preview,.lj-recorder,.lj-photo-lightbox) button {
+  appearance:none; background:none; border:0; color:inherit; margin:0; padding:0; cursor:pointer; box-shadow:none;
+  min-width:0; min-height:0; display:inline-flex; align-items:center; justify-content:center; font:inherit;
+  text-shadow:none; -webkit-tap-highlight-color:transparent;
+}
+body.lj-active.lj-chat #send_form.lj-composer :is(.lj-input-more,.lj-mic) {
+  height:36px; width:36px; border-radius:50%; flex:none; color:#efeff4; touch-action:manipulation;
+}
+body.lj-active.lj-chat #send_form.lj-composer .lj-input-more {margin-left:5px; order:1}
+body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer .lj-input-more {margin-left:-4px}
+body.lj-active.lj-chat #send_form.lj-composer .lj-mic {
+  touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; background:#ffffff14;
+}
+body.lj-active.lj-chat #send_form.lj-composer .lj-mic.lj-tap-stop {background:linear-gradient(120deg,#76d9ff,#9b94ff);color:#181829}
+body.lj-active.lj-chat #send_form.lj-composer .lj-input-more[aria-expanded=true] {background:#ffffff17}
+body.lj-active.lj-chat #send_form.lj-composer .lj-input-more[aria-expanded=true] svg {transform:rotate(45deg)}
+body.lj-active.lj-chat :is(#send_form.lj-composer,.lj-media-tray,.lj-photo-lightbox) :is(.lj-input-more,.lj-mic,.lj-unpick,button:not([class])) svg {
+  display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round;
+}
+body.lj-active.lj-chat #send_form.lj-composer .lj-mic:not(.lj-tap-stop) svg:last-child,
+body.lj-active.lj-chat #send_form.lj-composer .lj-mic.lj-tap-stop svg:first-child,
+body.lj-active.lj-chat #send_form.lj-composer :is(.lj-media-replaced,.lj-recorder[hidden],.lj-media-preview[hidden]),
+body.lj-active.lj-chat #form_sheld .lj-media-tray[hidden],
+body.lj-active.lj-chat #form_sheld .lj-media-tray input,
+body.lj-active.lj-chat #send_form.lj-composer:not(.lj-ready-send) #rightSendForm #send_but,
+body.lj-active.lj-chat[data-generating=true] #send_form.lj-composer .lj-mic {display:none!important}
+body.lj-active.lj-chat #send_form.lj-composer.lj-writing #send_textarea {
+  order:0; flex-basis:100%; width:100%; padding:10px 13px 2px!important; min-height:36px!important;
+}
+body.lj-active.lj-chat #send_form.lj-composer.lj-writing #rightSendForm {margin-left:auto}
+body.lj-active.lj-chat #send_form.lj-composer.lj-writing #nonQRFormItems {padding-bottom:5px}
+body.lj-active.lj-chat .lj-media-tray {
+  margin-top:7px; padding:11px 12px 12px; background:#26262bec; border:1px solid #ffffff1a; border-radius:18px;
+  color:#f1f0f6; font:14px/1.4 Arial,"PingFang SC","Microsoft YaHei",sans-serif; text-shadow:none;
+}
+body.lj-active.lj-chat .lj-media-tray .lj-tray-title {color:#b6b5bf;font-size:12px;margin:0 5px 7px}
+body.lj-active.lj-chat .lj-tray-actions {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+body.lj-active.lj-chat .lj-tray-actions button {flex-direction:column;gap:7px;min-height:58px;font-size:13px;border-radius:12px}
+body.lj-active.lj-chat .lj-tray-actions button:is(:hover,:focus-visible) {background:#ffffff12}
+body.lj-active.lj-chat .lj-media-preview {
+  flex:0 0 100%; order:0; display:flex; gap:10px; overflow:auto; align-items:center; padding:12px 12px 4px;
+  box-sizing:border-box; min-width:0; max-width:100%; color:#eee;
+}
+body.lj-active.lj-chat .lj-picked {position:relative; flex:none; max-width:90%; overflow-wrap:anywhere}
+body.lj-active.lj-chat .lj-picked audio {width:230px;max-width:100%;height:44px}
+body.lj-active.lj-chat .lj-picked img {width:68px;height:68px;object-fit:cover;border-radius:11px}
+body.lj-active.lj-chat .lj-picked .lj-unpick {
+  position:absolute;top:-7px;right:-7px;width:24px;height:24px;color:white;background:#181820ed;
+  border:1px solid #ffffff44;border-radius:50%;z-index:1;
+}
+body.lj-active.lj-chat .lj-photo-lightbox[open] {
+  display:grid; place-items:center; background:transparent; width:auto; height:auto; border:0; padding:0; margin:auto;
+  box-shadow:none; color:white; overflow:visible; cursor:zoom-out;
+}
+body.lj-active.lj-chat .lj-photo-lightbox::backdrop {background:#06060aec}
+body.lj-active.lj-chat .lj-photo-lightbox img {max-width:92vw;max-height:84vh;max-height:84dvh;object-fit:contain}
+body.lj-active.lj-chat .lj-photo-lightbox button {position:absolute;right:2px;top:2px;width:40px;height:40px;border-radius:50%;background:#14141be0}
+body.lj-active.lj-chat #send_form.lj-recording #nonQRFormItems :is(.lj-input-more,#send_textarea,.lj-mufy-toolbox) {visibility:hidden!important}
+body.lj-active.lj-chat #send_form .lj-recorder {
+  position:absolute; left:0; bottom:0; right:64px; z-index:3; display:flex; align-items:center; min-height:46px;
+  background:var(--lj-paper);color:#eee; border-radius:18px 0 0 18px; font:13px/1.3 Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+  text-shadow:none;
+}
+body.lj-active.lj-chat #send_form .lj-recorder.lj-cancel-armed {--lj-record:#ff8c9f;color:var(--lj-record)}
+body.lj-active.lj-chat .lj-rec-line {display:flex;align-items:center;gap:8px;width:100%;padding:5px 0 5px 10px}
+body.lj-active.lj-chat .lj-rec-line time {font-variant-numeric:tabular-nums}
+body.lj-active.lj-chat .lj-rec-line button {margin-left:auto;min-width:38px;min-height:34px;color:#ffa8b6}
+body.lj-active.lj-chat .lj-level {display:flex;gap:2px;align-items:center;flex:none;height:28px}
+body.lj-active.lj-chat .lj-level i {display:block;width:2px;border-radius:4px;background:var(--lj-record);height:calc(3px + 20px * var(--lj-level));transition:height 70ms linear}
+body.lj-active.lj-chat .lj-level i:nth-child(even){transform:scaleY(.55)}
+body.lj-active.lj-chat .lj-level i:nth-child(3n){transform:scaleY(.78)}
+@media(max-width:390px){
+  body.lj-active.lj-chat .lj-rec-line {font-size:12px;gap:5px}
+  body.lj-active.lj-chat .lj-level i:nth-child(n+6){display:none}
+}
+body.lj-active.lj-chat #send_form.lj-composer.lj-ready-send #rightSendForm #send_but {
+  width:56px; height:34px; border-radius:17px; display:grid; place-items:center;
+  color:#fff!important; font:600 14px/1.2 Arial,"PingFang SC","Microsoft YaHei",sans-serif!important;
+  padding:0; border:none; margin:0; background:#7750d9!important; text-shadow:none;
+}
+body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer.lj-ready-send #rightSendForm #send_but {
+  color:#1c2132!important;background:#9bdbfc!important
+}
+body.lj-active.lj-chat #send_form.lj-composer.lj-ready-send #rightSendForm #send_but::before {
+  content:"发送"!important; display:block; width:auto; height:auto; background:none; mask:none; -webkit-mask:none; font:inherit;
+}
+/* Keep the microphone under the finger when recording starts over a draft.
+   The cancel button occupies the previous send slot, never the mic slot. */
+body.lj-active.lj-chat #send_form.lj-composer.lj-recording #rightSendForm #send_but {visibility:hidden!important}
+body.lj-active.lj-chat #send_form.lj-ready-send.lj-recording .lj-recorder {right:116px}
+body.lj-active.lj-chat #send_form.lj-ready-send.lj-recording .lj-rec-line button {
+  position:absolute;right:-110px;width:50px;
+}
+body.lj-active.lj-chat #send_form.lj-composer #send_textarea {resize:none}
