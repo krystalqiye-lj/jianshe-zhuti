@@ -1,16 +1,34 @@
 /* Both reading styles use the same native send form and the same attachments. */
-body.lj-active.lj-chat #send_form.lj-composer {
-  --lj-record:#ab93ff; --lj-paper:#27262e;
+body.lj-active.lj-chat #form_sheld #send_form.lj-composer {
+  --lj-record:#ab93ff; --lj-paper:#27262e; --lj-text-inset:16px;
+  /* The focus indicator belongs to the rounded shell, not the editable row. */
+  outline:none!important;
 }
-body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer {
-  --lj-record:#87d7fa; --lj-paper:#37373f;
+body.lj-active.lj-chat.lj-chat-mufy #form_sheld #send_form.lj-composer {
+  --lj-record:#87d7fa; --lj-paper:#37373f; --lj-text-inset:6px;
   padding:0 10px!important;
+}
+body.lj-active.lj-chat.lj-chat-mufy #send_form.lj-composer:focus-within {
+  box-shadow:inset 0 0 0 1px #87d7fa99!important;
 }
 body.lj-active.lj-chat #send_form.lj-composer #nonQRFormItems {
   align-items:center; min-width:0; gap:3px; flex-wrap:wrap;
 }
 body.lj-active.lj-chat #send_form.lj-composer #send_textarea {
-  flex:1 1 0%; min-width:0; padding-inline:4px!important;
+  flex:1 1 0%; min-width:0; box-sizing:border-box; resize:none;
+  appearance:none!important; -webkit-appearance:none!important;
+  border-radius:0!important; padding-inline:4px!important;
+  text-align:left!important; text-indent:0;
+}
+body.lj-active.lj-chat #form_sheld #send_form.lj-composer #send_textarea,
+body.lj-active.lj-chat #form_sheld #send_form.lj-composer #send_textarea:is(:focus,:focus-visible) {
+  outline:none!important; box-shadow:none!important; border:0!important;
+}
+body.lj-active.lj-chat #form_sheld:not(.isExecutingCommandsFromChatInput) #send_form.lj-composer #send_textarea {
+  clip-path:none!important;
+}
+body.lj-active.lj-chat #send_form.lj-composer #send_textarea::placeholder {
+  text-align:left!important; white-space:nowrap; text-overflow:ellipsis;
 }
 body.lj-active.lj-chat #send_form.lj-composer #rightSendForm {
   display:flex; align-self:center; gap:6px; flex-wrap:nowrap; padding:0 6px 0 1px;
@@ -44,7 +62,22 @@ body.lj-active.lj-chat #form_sheld .lj-media-tray input,
 body.lj-active.lj-chat #send_form.lj-composer:not(.lj-ready-send) #rightSendForm #send_but,
 body.lj-active.lj-chat[data-generating=true] #send_form.lj-composer .lj-mic {display:none!important}
 body.lj-active.lj-chat #send_form.lj-composer.lj-writing #send_textarea {
-  order:0; flex-basis:100%; width:100%; padding:10px 13px 2px!important; min-height:36px!important;
+  /* Keep the gutters outside the scrollport. The bottom row never scrolls. */
+  order:0; flex:1 1 100%; width:100%;
+  margin:12px var(--lj-text-inset) 2px!important; padding:0!important;
+  line-height:22px!important; min-height:22px!important; height:22px; max-height:132px!important;
+  overflow-x:hidden; overflow-y:auto; overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+@supports (field-sizing:content) {
+  body.lj-active.lj-chat #send_form.lj-composer.lj-writing #send_textarea {
+    field-sizing:content; height:auto!important;
+  }
+}
+body.lj-active.lj-chat #send_form.lj-composer.lj-writing #send_textarea:placeholder-shown {
+  height:22px!important; overflow:hidden;
+}
+@media (max-height:440px) {
+  body.lj-active.lj-chat #send_form.lj-composer.lj-writing #send_textarea {max-height:66px!important;}
 }
 body.lj-active.lj-chat #send_form.lj-composer.lj-writing #rightSendForm {margin-left:auto}
 body.lj-active.lj-chat #send_form.lj-composer.lj-writing #nonQRFormItems {padding-bottom:5px}
@@ -110,4 +143,3 @@ body.lj-active.lj-chat #send_form.lj-ready-send.lj-recording .lj-recorder {right
 body.lj-active.lj-chat #send_form.lj-ready-send.lj-recording .lj-rec-line button {
   position:absolute;right:-110px;width:50px;
 }
-body.lj-active.lj-chat #send_form.lj-composer #send_textarea {resize:none}

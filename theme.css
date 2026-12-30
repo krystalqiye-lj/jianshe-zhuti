@@ -1,5 +1,5 @@
-@import url('./media-playback.css?v=0.4.38');
-@import url('./chat-media.css?v=0.4.38');
+@import url('./media-playback.css?v=0.4.39');
+@import url('./chat-media.css?v=0.4.39');
 :root{--lj-purple:#8d6bf4;--lj-bg:#18181b;--lj-line:rgba(255,255,255,.09);--lj-side:272px;--lj-right:320px;--lj-height:100dvh}
 body.lj-active{background:var(--lj-bg)!important;overflow:hidden!important}
 body.lj-active #bg1,body.lj-active #bg_custom,body.lj-active #movingDivs,body.lj-active #welcomeScreen{visibility:hidden!important}

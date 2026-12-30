@@ -143,3 +143,32 @@ test('one reply to an audio-only or multi-photo message adds one round',()=>{
         assert.equal(roundKeys(messages).size,1);
     }
 });
+
+test('both skins keep the tools on the second row while focused or holding a draft',t=>{
+    const f=fixture(t), form=f.get('#send_form');
+    const writing=()=>form.classList.contains('lj-writing');
+    const setText=text=>{
+        f.input.value=text;
+        f.input.dispatchEvent(new f.w.Event('input',{bubbles:true}));
+    };
+    for(const skin of ['lumeow','mufy']){
+        f.w.document.body.classList.toggle('lj-chat-mufy',skin==='mufy');
+        assert.equal(writing(),false);
+        f.input.focus();
+        assert.equal(writing(),true);
+        assert.equal(form.classList.contains('lj-ready-send'),false);
+        setText('第一行\n第二行');
+        f.input.blur();
+        assert.equal(writing(),true);
+        f.input.focus();
+        setText('');
+        assert.equal(writing(),true);
+        f.input.blur();
+        assert.equal(writing(),false);
+        f.choose();
+        assert.equal(writing(),true);
+        f.get('.lj-unpick').click();
+        assert.equal(writing(),false);
+        assert.equal(f.queries.length,0);
+    }
+});
