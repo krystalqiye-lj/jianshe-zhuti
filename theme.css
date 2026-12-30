@@ -68,7 +68,7 @@ body.lj-active .lj-native-tools button{flex-shrink:0;border:1px solid #ffffff32;
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(154px,1fr));gap:18px}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-character-card{position:relative;border-radius:15px;overflow:hidden;aspect-ratio:3/4;background:#26242c;cursor:pointer;min-width:0;isolation:isolate}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-character-card>img{height:100%;width:100%;object-fit:cover;position:absolute;inset:0;transition:transform .2s ease}
-:is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-character-card:hover>img{transform:scale(1.025)}
+:is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-character-card[data-action="manage-char"]:hover>img{transform:scale(1.025)}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-gradient{position:absolute;inset:30% 0 0;background:linear-gradient(transparent,#0006 35%,#000e)}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-content{position:absolute;bottom:0;left:0;right:0;padding:13px 12px}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-content h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
@@ -77,6 +77,60 @@ body.lj-active .lj-native-tools button{flex-shrink:0;border:1px solid #ffffff32;
 #lj-root .lj-character-card .lj-card-content{padding-right:12px;padding-bottom:8px}
 #lj-root .lj-card-stats svg{width:12px;height:12px;stroke-width:1.8}
 #lj-root .lj-card-stats [data-round-number]{font:inherit;color:inherit}
+/* Reveal the action inside the cover. The grid and the card's hit area stay fixed. */
+#lj-root .lj-character-card[data-action="open-char"]{
+  --lj-reveal:0;
+  --lj-slide:.3s cubic-bezier(.4,0,.2,1);
+}
+#lj-root .lj-character-card[data-action="open-char"]:focus-visible{
+  --lj-reveal:1;
+  outline:2px solid #91baff;
+  outline-offset:3px;
+}
+@media (hover:hover) and (pointer:fine){
+  #lj-root .lj-character-card[data-action="open-char"]:hover{--lj-reveal:1}
+  #lj-root .lj-character-card[data-action="open-char"]>img{
+    transform:scale(calc(1.05 - .05 * var(--lj-reveal)));
+    transition:transform var(--lj-slide);
+  }
+}
+#lj-root .lj-character-card[data-action="open-char"] .lj-card-gradient::after{
+  content:"";
+  position:absolute;
+  inset:auto 0 0;
+  height:166px;
+  background:linear-gradient(transparent,#181928cf 60%,#181928f2);
+  opacity:var(--lj-reveal);
+  transition:opacity var(--lj-slide);
+}
+#lj-root .lj-character-card[data-action="open-char"] .lj-card-description{
+  height:auto;
+  min-height:36px;
+  max-height:calc(36px + 18px * var(--lj-reveal));
+  line-height:18px;
+  -webkit-line-clamp:calc(2 + var(--lj-reveal));
+  overflow-wrap:anywhere;
+  transition:max-height var(--lj-slide);
+}
+#lj-root .lj-card-chat{
+  display:flex;
+  align-items:flex-end;
+  height:calc(32px * var(--lj-reveal));
+  overflow:hidden;
+  white-space:nowrap;
+  color:#5895ff;
+  font-size:16px;
+  font-weight:400;
+  line-height:24px;
+  pointer-events:none;
+  opacity:var(--lj-reveal);
+  transition:height var(--lj-slide),opacity var(--lj-slide);
+}
+#lj-root .lj-card-chat svg{width:24px;height:24px;stroke-width:2}
+@media (prefers-reduced-motion:reduce){
+  #lj-root .lj-character-card[data-action="open-char"]{--lj-slide:0s}
+  #lj-root .lj-character-card[data-action="open-char"]>img{transform:none}
+}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-pin{position:absolute;right:8px;top:8px;width:30px;height:30px;background:#0005;border-radius:9px;display:grid;place-items:center;color:#ddd}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-pin.pinned{color:#dbc4ff;background:#754bd2cc}
 :is(#lj-root,#lj-portal,.lj-adapted-popup) .lj-card-pin svg{width:16px;height:16px}

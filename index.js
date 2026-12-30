@@ -81,7 +81,7 @@ export function releaseThemeSettings() {
 
 (function (frame) {
   'use strict';
-  const VERSION = '0.4.36';
+  const VERSION = '0.4.37';
   function countRounds(messages) {
     let waiting = false, count = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -104,6 +104,7 @@ export function releaseThemeSettings() {
 
   const KEY = themeSettingsKey;
   const paths = {
+    chatNext:'<path d="M6 7l5 5-5 5M13 7l5 5-5 5"/>',
     rounds:'<path d="M11.7 3.5a8.8 8.8 0 0 0-9.5 8.7c0 1.7.5 3.3 1.4 4.7l-1.2 4.5 4.7-1.3a9.5 9.5 0 0 0 13.6-7.3"/><path fill="currentColor" stroke="none" d="M17.9.6c.7 4.3 1.5 5.1 5.9 6-4.4.8-5.2 1.6-5.9 6-1-4.4-1.8-5.2-6.1-6 4.3-.9 5.1-1.7 6.1-6Z"/>',
     search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     home:'<path d="m3 10 9-7 9 7v10H4V10"/><path d="M9 20v-7h6v7"/>',
@@ -5028,7 +5029,21 @@ export function releaseThemeSettings() {
   }
   function cards() {
     const entries=sortedCharacters();
-    return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`<article class="lj-character-card" data-action="${route==='creator'?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${route==='creator'?'管理':'进入'} ${escapeHtml(c.name)}"><img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy"><div class="lj-card-gradient"></div><span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span><div class="lj-card-content"><h3>${escapeHtml(c.name)}</h3><div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div><div class="lj-card-stats" title="累计聊天轮数，重说成功也会计入，删除后保留">${icon('rounds')}<span data-round-number data-round-avatar="${escapeHtml(c.avatar)}" aria-label="累计聊天${roundLabel(c)}">${roundTotal(c) ?? '…'}</span></div></div></article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
+    const manage=route==='creator';
+    // Keep a single activation target so the label opens the same saved chat as the cover.
+    const prompt=route==='home'?`<span class="lj-card-chat" aria-hidden="true">立即对话${icon('chatNext')}</span>`:'';
+    return `<div class="lj-grid" id="lj-character-grid">${entries.map(({c,id})=>`
+      <article class="lj-character-card" data-action="${manage?'manage-char':'open-char'}" data-id="${id}" tabindex="0" role="button" aria-label="${manage?'管理':'立即对话'} ${escapeHtml(c.name)}">
+        <img src="${escapeHtml(avatar(c))}" alt="${escapeHtml(c.name)}" loading="lazy">
+        <div class="lj-card-gradient"></div>
+        <span class="lj-card-creator">${escapeHtml(c.data?.creator || '我的角色')}</span>
+        <div class="lj-card-content">
+          <h3>${escapeHtml(c.name)}</h3>
+          <div class="lj-card-description">${escapeHtml(tags(c).join(' / ') || description(c) || '开启属于你们的故事')}</div>
+          <div class="lj-card-stats" title="累计聊天轮数，重说成功也会计入，删除后保留">${icon('rounds')}<span data-round-number data-round-avatar="${escapeHtml(c.avatar)}" aria-label="累计聊天${roundLabel(c)}">${roundTotal(c) ?? '…'}</span></div>
+          ${prompt}
+        </div>
+      </article>`).join('') || '<div class="lj-empty">没有找到角色</div>'}</div>`;
   }
   function homePage(creator=false) {
     if(!creator)return `<header class="lj-page-header lj-find-header">
